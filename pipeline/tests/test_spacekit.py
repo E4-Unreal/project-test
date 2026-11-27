@@ -274,3 +274,27 @@ def test_two_door_sizes_do_not_collide(tmp_path):
         "SM_DtSpace_DoorLeaf_850x2050_L",
         "SM_DtSpace_DoorLeaf_850x2050_R",
     ]
+
+
+# --- 기록(survey) ↔ 도면 대조: 환산을 다시 구현하지 않고 손으로 옮긴 몇 값만 ---------------------
+def test_survey_matches_floorplan():
+    survey = yaml.safe_load(
+        (DT / "survey" / "measurements.yaml").read_text(encoding="utf-8")
+    )
+    m = {e["id"]: e for e in survey["measurements"]}
+    model = build_model(DT)
+    r01, r02 = model.rooms["R01"], model.rooms["R02"]
+    assert r01.x1 - r01.x0 == pytest.approx(m["R01_inner_w"]["value"], abs=TOL)
+    assert r01.y1 - r01.y0 == pytest.approx(m["R01_inner_d"]["value"], abs=TOL)
+    assert r02.x1 - r02.x0 == pytest.approx(m["R02_inner_w"]["value"], abs=TOL)
+    assert r02.y1 - r02.y0 == pytest.approx(m["R02_inner_d"]["value"], abs=TOL)
+    assert m["ceiling_height"]["unit"] == "cm"
+    assert r01.ceiling == pytest.approx(m["ceiling_height"]["value"] / 100, abs=TOL)
+    assert m["partition_thickness"]["unit"] == "cm"
+    assert model.walls["W5"].thickness == pytest.approx(
+        m["partition_thickness"]["value"] / 100, abs=TOL
+    )
+    d1 = model.openings["D1"]
+    assert model.walls["W5"].point(d1.along0)[0] == pytest.approx(
+        m["D1_start_x"]["value"], abs=TOL
+    )
