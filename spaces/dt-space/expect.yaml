@@ -63,7 +63,7 @@ actor_bounds_m:
   Window_N3_Frame: {x: [1.86, 3.81], y: null, z: [1.05, 2.65]}
   Window_N4_Frame: {x: [5.84, 7.79], y: null, z: [1.05, 2.65]}
   Window_N5_Frame: {x: [2.455, 9.065], y: null, z: [1.0, 1.95]}
-  Ceiling_R02: {x: [0.1, 9.55], y: [0.1, 6.99], z: [2.8, 3.0]}  # 아래면 실측 천장고, 두께 0.2 가정
+  Ceiling_S1: {x: [-0.1, 9.63], y: [-0.1, 10.05], z: [2.8, 3.0]}  # 슬래브 외곽 판 하나, 아래면 실측 천장고, 두께 0.2 가정
 
 # 옆열림 창짝이 경첩에서 펼쳐지는 방위(N2 위 북쪽 칸: 북쪽 경첩 → 남쪽으로)
 side_hung_spread: {Window_N2_Sash_10: south}
@@ -77,7 +77,9 @@ traces_m:
   - {name: wall_W5, start: [5.0, 6.5, 0.5], end: [5.0, 7.6, 0.5], expect: Wall_W5}
   - {name: window_N3_fixed, start: [2.8, 0.6, 1.4], end: [2.8, -0.6, 1.4], expect: Window_N3_Frame_Glass}  # 아래 고정 칸(1.05~1.70) 고정 유리
   - {name: window_N3_sliding, start: [2.3, 0.6, 2.2], end: [2.3, -0.6, 2.2], expect: Window_N3_Sash_10}  # 위 미닫이 서쪽 칸
-  - {name: ceiling_R02, start: [3.0, 3.54, 2.5], end: [3.0, 3.54, 3.2], expect: Ceiling_R02}
+  - {name: ceiling_R02, start: [3.0, 3.54, 2.5], end: [3.0, 3.54, 3.2], expect: Ceiling_S1}
+  - {name: ceiling_over_W5, start: [5.0, 7.015, 3.5], end: [5.0, 7.015, 2.5], expect: Ceiling_S1}  # 칸막이 위 틈 없음
+  - {name: ceiling_over_W1, start: [5.0, -0.05, 3.5], end: [5.0, -0.05, 2.5], expect: Ceiling_S1}  # 외벽 위 단차 없음
 
 # 문 열림 방위(1차 평면도·swing double-left: D1 은 북쪽 모니터링룸으로, D2·D3 은 남쪽 모니터링룸 안쪽으로)
 open_side: {D1: north, D2: south, D3: south}
@@ -88,7 +90,7 @@ window_out_side: {N1: west, N2: west}
 glass_bodies: [Door_D1_LeafL, Door_D2_LeafL, Door_D3_LeafL, Window_N1_Frame, Window_N1_Sash_00, Window_N5_Frame]
 no_glass: [Door_D1_LeafR, Door_D1_Frame, Wall_W1]
 
-# 토글 그룹(액터 태그 Space.Group:<그룹>): 천장 2개, 천장 장치는 LED 9 + RectLight 9, 나머지는 그룹 없음
+# 토글 그룹(액터 태그 Space.Group:<그룹>): 천장 1개, 천장 장치는 LED 9 + RectLight 9, 나머지는 그룹 없음
 groups:
-  ceiling: [Ceiling_R01, Ceiling_R02]
+  ceiling: [Ceiling_S1]
   ceiling_devices_count: 18

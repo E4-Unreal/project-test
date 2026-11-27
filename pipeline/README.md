@@ -71,7 +71,8 @@ uvx --with pyyaml==6.0.3 --with psutil pytest -q pipeline/tests   # 공간마다
 - 문은 문틀 + 문짝 L·R(피벗=경첩 축), 창은 틀(고정 유리 포함) + 여닫는 칸마다 창짝. 문짝·창짝은 Movable, 상자 충돌.
 - 유리는 `<부품>_Glass` 메시(Nanite 아님)로 떼어 같은 피벗으로 본체 액터에 붙인다. 본체는 Nanite 를 켠다.
   상자 몇 개짜리 메시라 Nanite 의 성능 이득은 작을 것으로 보며, GPU 시간은 재지 않았다.
-- 천장은 실측 천장고(아래면)에서 위로 0.2 m(천장 속 공간 포함, 가정) 닫힌 상자다. 석고보드 한 장 두께(9.5 mm)는 Lumen
+- 천장은 슬래브 외곽과 같은 판 하나(`Ceiling_<슬래브 id>`)로, 벽·기둥 윗면까지 덮는다(방 구분은 벽). 방마다 천장고가
+  다르면 오류다. 실측 천장고(아래면)에서 위로 0.2 m(천장 속 공간 포함, 가정) 닫힌 상자다. 석고보드 한 장 두께(9.5 mm)는 Lumen
   거리장에 잡히지 않아 빛이 샐 수 있어 쓰지 않는다. 막힌 천장은 위 시점에서 촬영할 때 그룹 토글로 숨긴다.
 - 조명(RectLight·해·하늘광)은 모두 Movable 이다. 이 프로젝트는 Lumen(`r.DynamicGlobalIlluminationMethod=1`)에 정적 조명을
   끈 상태(`r.AllowStaticLighting=False`, UE 5.7 기본 프로젝트 값)라 굽는 조명이 없다. 예전 RectLight 아이콘의 빨간 X 는

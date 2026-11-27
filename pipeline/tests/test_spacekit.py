@@ -387,6 +387,29 @@ def test_ceiling_is_closed_box(case):
     assert not hasattr(parts.Box, "plane_down")
 
 
+def test_one_ceiling_per_slab_covers_floor(case):
+    # 천장은 슬래브마다 판 하나, 평면 범위는 바닥과 같음(칸막이 위 틈·외벽 위 단차 없음)
+    model, _ = case
+    floors = {p.ident: p for p in model.placements if p.kind == "floor"}
+    ceilings = {p.ident: p for p in model.placements if p.kind == "ceiling"}
+    assert set(ceilings) == set(floors)
+    for sid, c in ceilings.items():
+        f = floors[sid]
+        assert c.location[:2] == pytest.approx(f.location[:2], abs=TOL), sid
+        cb, fb = model.parts[c.mesh].bounds(), model.parts[f.mesh].bounds()
+        assert (cb[0], cb[1], cb[3], cb[4]) == pytest.approx(
+            (fb[0], fb[1], fb[3], fb[4]), abs=TOL
+        ), sid
+
+
+def test_rejects_mixed_ceiling_heights(tmp_path):
+    def mixed(plan):
+        plan["levels"][0]["spaces"][0]["ceiling_height"] = 2.6
+
+    with pytest.raises(ValueError, match="방 천장고가 달라"):
+        build_model(_copy_space(tmp_path, plan_edit=mixed))
+
+
 def test_box_rejects_flat():
     with pytest.raises(ValueError, match="상자 크기"):
         parts.Box(0, 0, 0, 1, 1, 0, parts.SLOT_CEILING)

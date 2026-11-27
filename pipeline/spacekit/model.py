@@ -229,16 +229,26 @@ def build_model(space_dir: Path) -> Model:
         at = (c["at"][0] + sx / 2, c["at"][1] + sy / 2, 0.0)
         put(f"Column_{c['id']}", c["id"], "column", name, at, 0.0, "Structure/Columns")
 
-    for rid, r in rooms.items():
-        name = names("Ceiling", rid)
-        boxes = P.ceiling_boxes(r.x1 - r.x0, r.y1 - r.y0)
+    # 천장은 슬래브 외곽과 같은 판 하나(벽·기둥 윗면까지 덮음, 방 구분은 벽)
+    heights = sorted({r.ceiling for r in rooms.values()})
+    if len(heights) != 1:
+        raise ValueError(
+            f"방 천장고가 달라 천장 하나로 만들 수 없음: {heights}"
+            " (방별 천장고 지원은 별도 결정 필요)"
+        )
+    for s in level["slabs"]:
+        xs = [p[0] for p in s["outline"]]
+        ys = [p[1] for p in s["outline"]]
+        x0, y0, x1, y1 = min(xs), min(ys), max(xs), max(ys)
+        name = names("Ceiling", s["id"])
+        boxes = P.ceiling_boxes(x1 - x0, y1 - y0)
         _add_part(parts, P.Part(name, "ceiling", boxes, "complex"))
         put(
-            f"Ceiling_{rid}",
-            rid,
+            f"Ceiling_{s['id']}",
+            s["id"],
             "ceiling",
             name,
-            (r.x0, r.y0, r.ceiling),
+            (x0, y0, heights[0]),
             0.0,
             "Structure/Ceiling",
         )
