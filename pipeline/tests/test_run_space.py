@@ -137,3 +137,52 @@ def test_perf_command_puts_ini_override_and_starts_csv_after_load(tmp_path):
 
 def test_perf_is_separate_command():
     assert "perf" not in run_space.steps_for("all")
+
+
+# --- bench: 벤치 맵 실시간 재생 ---------------------------------------------------------
+def test_parse_res_list():
+    assert run_space.parse_res_list("1920x1080, 1280x720") == [
+        (1920, 1080),
+        (1280, 720),
+    ]
+    with pytest.raises(run_space.StepError, match="해상도 읽기 실패"):
+        run_space.parse_res_list("1080p")
+
+
+def test_time_segments_by_cumulative_frame_time():
+    # 0.5 s 예열(10 ms × 50) 뒤 구간 a 0.5~1.0 s(25 ms × 20), b 1.0~1.5 s(50 ms × 10)
+    frames = (
+        [(10.0, 9.0, 0.0)] * 50 + [(25.0, 24.0, 0.0)] * 20 + [(50.0, 49.0, 0.0)] * 10
+    )
+    segs = {"warmup": [0.0, 0.5], "a": [0.5, 1.0], "b": [1.0, 1.5]}
+    out = run_space.time_segments(_csv_profile(frames), segs)
+    assert "warmup" not in out
+    assert out["a"]["FrameTime"]["mean"] == pytest.approx(25.0, abs=1.0)
+    assert out["b"]["GPUTime"]["max"] == 49.0
+    assert out["b"]["fps_min"] == 20.0
+
+
+def test_time_segments_rejects_short_recording():
+    with pytest.raises(ValueError, match="시퀀스"):
+        run_space.time_segments(
+            _csv_profile([(10.0, 10.0, 0.0)] * 5), {"a": [0.0, 1.0]}
+        )
+
+
+def test_shot_times_mid_and_end_skip_warmup():
+    got = run_space.shot_times({"warmup": [0.0, 20.0], "front_still": [20.0, 22.0]})
+    assert got == [("front_still_mid", 21.0), ("front_still_end", pytest.approx(21.9))]
+
+
+def test_bench_command_opens_bench_map_in_window(tmp_path):
+    seq = {"map": "/Game/B"}
+    cmd = run_space.bench_command(
+        tmp_path / "ue.exe", tmp_path / "p.uproject", seq, (1920, 1080), "sp75"
+    )
+    assert cmd[2] == "/Game/B" and "-windowed" in cmd and "-ResX=1920" in cmd
+    assert not any("MovieSceneCapture" in c for c in cmd)
+    exec_cmds = next(c for c in cmd if c.startswith("-ExecCmds="))
+    assert (
+        "r.ScreenPercentage 75" in exec_cmds and "DisableAllScreenMessages" in exec_cmds
+    )
+    assert exec_cmds.endswith(f"csvprofile frames={run_space.BENCH_CSV_FRAMES}")

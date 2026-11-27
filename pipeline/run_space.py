@@ -1,7 +1,7 @@
 #!/usr/bin/env -S uv run --script
 # /// script
 # requires-python = ">=3.11"
-# dependencies = ["psutil>=5.9"]
+# dependencies = ["psutil>=5.9", "pillow>=10"]
 # ///
 """공간 하나를 블렌더·언리얼 단계로 실행(창 없이), 단계별 결과 JSON 의 ok·nonce 로 판정.
 
@@ -18,7 +18,9 @@
 from __future__ import annotations
 
 import argparse
+import csv
 import glob
+import io
 import json
 import logging
 import os
@@ -44,6 +46,7 @@ UE_STEPS = {
     "check": ("ue_check_level.py", "check"),
     "capture": ("ue_capture.py", "capture"),
     "ghost": ("ue_capture.py", "ghost"),
+    "bench": ("ue_bench_sequence.py", "bench"),
 }
 BLENDER_GLOBS = ("C:/Program Files/Blender Foundation/Blender */blender.exe",)
 EDITOR_GLOBS = (
@@ -150,16 +153,7 @@ def _p95(values: list[float]) -> float:
 def parse_csv_profile(text: str, skip: int) -> dict:
     """CSV 프로파일러 출력 → 앞 skip 프레임을 뺀 시간(ms) 평균·p95, GPU 패스 평균 상위 10.
     끝에 [HasHeaderRowAtEnd] 가 있으면 그 앞 줄이 완전한 머리(기록 중 늘어난 열 포함)"""
-    import csv
-    import io
-
-    rows = [r for r in csv.reader(io.StringIO(text)) if r]
-    if not rows:
-        raise ValueError("CSV 읽기 실패: 빈 파일")
-    if rows[-1][0] == "[HasHeaderRowAtEnd]":
-        header, data = rows[-2], rows[1:-2]
-    else:
-        header, data = rows[0], rows[1:]
+    header, data = _csv_rows(text)
     data = data[skip:]
     if not data:
         raise ValueError(f"CSV 읽기 실패: 예열 {skip} 프레임 뒤 남은 프레임 없음")
@@ -190,9 +184,16 @@ def parse_csv_profile(text: str, skip: int) -> dict:
     return out
 
 
-def perf_command(editor: Path, project: Path, variant: str) -> list[str]:
+def perf_command(
+    editor: Path,
+    project: Path,
+    variant: str,
+    res: tuple[int, int] = PERF_RES,
+    windowed: bool = False,
+) -> list[str]:
     """게임 모드 측정 명령. CSV 기록은 맵 로드 뒤 콘솔로 시작
-    (명령줄 -csvCaptureFrames 는 RHI 초기화 전에 레이 트레이싱 확인을 불러 UE 5.7 어서션 실패)"""
+    (명령줄 -csvCaptureFrames 는 RHI 초기화 전에 레이 트레이싱 확인을 불러 UE 5.7 어서션 실패).
+    windowed 면 실제 게임 창(화면 표시 비용 포함), 아니면 오프스크린"""
     v = PERF_VARIANTS[variant]
     cmds = ["r.VSync 0", "t.MaxFPS 0", "r.GPUCsvStatsEnabled 1", *v["cmds"]]
     cmds.append(f"csvprofile frames={PERF_FRAMES}")
@@ -200,16 +201,132 @@ def perf_command(editor: Path, project: Path, variant: str) -> list[str]:
         str(editor),
         str(project),
         "-game",
-        "-RenderOffscreen",
+        "-windowed" if windowed else "-RenderOffscreen",
         "-unattended",
         "-nosound",
-        f"-ResX={PERF_RES[0]}",
-        f"-ResY={PERF_RES[1]}",
+        f"-ResX={res[0]}",
+        f"-ResY={res[1]}",
+        "-ExecCmds=" + ",".join(cmds),
+    ]
+    if windowed:
+        cmd.append("-ForceRes")
+    for key, value in v["ini"].items():
+        cmd.append(f"-ini:Engine:[{PERF_RENDER_SECTION}]:{key}={value}")
+    return cmd
+
+
+BENCH_VARIANTS = ("current", "sp75", "sp67", "smrt_low")
+BENCH_RES = "1920x1080,1280x720"
+BENCH_CSV_FRAMES = (
+    2400  # 시퀀스 전체(약 33 s)를 덮는 기록 프레임 상한(빠른 판 약 70 FPS 기준)
+)
+BENCH_SKIP_SEGMENTS = ("warmup",)  # 통계·사진에서 뺄 구간
+
+
+def parse_res_list(text: str) -> list[tuple[int, int]]:
+    """'1920x1080,1280x720' → [(1920, 1080), (1280, 720)]"""
+    out = []
+    for part in text.split(","):
+        m = re.fullmatch(r"\s*(\d+)x(\d+)\s*", part)
+        if not m:
+            raise StepError(f"해상도 읽기 실패: {part!r}(예: 1920x1080)")
+        out.append((int(m.group(1)), int(m.group(2))))
+    return out
+
+
+def bench_command(
+    exe: Path, project: Path, bench: dict, res: tuple[int, int], variant: str
+) -> list[str]:
+    """벤치 맵을 실제 게임 창으로 열기(시퀀스 자동 재생), CSV 프로파일은 맵 로드 직후 시작.
+    화면 메시지는 끔(CSV 프로파일러 글자가 화면에 찍힘)"""
+    v = PERF_VARIANTS[variant]
+    cmds = [
+        "r.VSync 0",
+        "t.MaxFPS 0",
+        "DisableAllScreenMessages",
+        "r.GPUCsvStatsEnabled 1",
+        *v["cmds"],
+        f"csvprofile frames={BENCH_CSV_FRAMES}",
+    ]
+    cmd = [
+        str(exe),
+        str(project),
+        bench["map"],
+        "-game",
+        "-windowed",
+        "-unattended",
+        "-nosound",
+        "-NoLoadingScreen",
+        f"-ResX={res[0]}",
+        f"-ResY={res[1]}",
+        "-ForceRes",
         "-ExecCmds=" + ",".join(cmds),
     ]
     for key, value in v["ini"].items():
         cmd.append(f"-ini:Engine:[{PERF_RENDER_SECTION}]:{key}={value}")
     return cmd
+
+
+def _csv_rows(text: str) -> tuple[list[str], list[list[str]]]:
+    rows = [r for r in csv.reader(io.StringIO(text)) if r]
+    if not rows:
+        raise ValueError("CSV 읽기 실패: 빈 파일")
+    if rows[-1][0] == "[HasHeaderRowAtEnd]":
+        return rows[-2], rows[1:-2]
+    return rows[0], rows[1:]
+
+
+def time_segments(text: str, segments_s: dict) -> dict:
+    """실시간 재생 CSV → 구간(시퀀스 시간 s)별 프레임·GPU 시간(ms) 평균·p95·최대, 최저 FPS.
+    프레임 시각은 기록 시작부터 FrameTime 누적(시퀀스 시작과 맵 로드 직후로 같다고 봄, 수 프레임 오차)"""
+    header, data = _csv_rows(text)
+    col = {name: i for i, name in enumerate(header)}
+    if "FrameTime" not in col:
+        raise ValueError("CSV 읽기 실패: FrameTime 열 없음")
+    ft = col["FrameTime"]
+    t = 0.0
+    stamped = []
+    for r in data:
+        if ft < len(r) and r[ft] != "":
+            t += float(r[ft]) / 1000.0
+            stamped.append((t, r))
+    end = max(b for _, b in segments_s.values())
+    if not stamped or stamped[-1][0] < end:
+        raise ValueError(
+            f"CSV 읽기 실패: 기록 {stamped[-1][0] if stamped else 0:.1f}s < 시퀀스 {end:.1f}s"
+        )
+    out = {}
+    for name, (a, b) in segments_s.items():
+        if name in BENCH_SKIP_SEGMENTS:
+            continue
+        rows = [r for ts, r in stamped if a <= ts < b]
+        row: dict = {"frames": len(rows)}
+        for stat in ("FrameTime", "GPUTime"):
+            i = col.get(stat)
+            if i is None:
+                continue
+            v = [float(r[i]) for r in rows if i < len(r) and r[i] != ""]
+            if v:
+                row[stat] = {
+                    "mean": round(sum(v) / len(v), 2),
+                    "p95": round(_p95(v), 2),
+                    "max": round(max(v), 2),
+                }
+        if "FrameTime" in row:
+            row["fps_mean"] = round(1000.0 / row["FrameTime"]["mean"], 1)
+            row["fps_min"] = round(1000.0 / row["FrameTime"]["max"], 1)
+        out[name] = row
+    return out
+
+
+def shot_times(segments_s: dict) -> list[tuple[str, float]]:
+    """비교 사진 시각: 구간마다 가운데와 끝 직전(0.1 s 전)"""
+    out = []
+    for name, (a, b) in segments_s.items():
+        if name in BENCH_SKIP_SEGMENTS:
+            continue
+        out += [(f"{name}_mid", (a + b) / 2), (f"{name}_end", b - 0.1)]
+    return sorted(out, key=lambda x: x[1])
 
 
 def judge(result: dict | None, nonce: str) -> tuple[bool, str]:
@@ -425,8 +542,10 @@ def perf(args: argparse.Namespace, build_dir: Path) -> dict:
     exe = cmd_exe if cmd_exe.is_file() else editor
     csv_dir = args.project.parent / "Saved" / "Profiling" / "CSV"
     names = perf_variants(args.perf_variants)
+    res = parse_res_list(args.perf_res)[0]
     out: dict = {
-        "res": list(PERF_RES),
+        "res": list(res),
+        "windowed": args.perf_windowed,
         "frames": PERF_FRAMES,
         "skip": PERF_SKIP,
         "variants": {},
@@ -434,7 +553,7 @@ def perf(args: argparse.Namespace, build_dir: Path) -> dict:
     for key, name in zip(run_keys(names), names):
         t0 = time.perf_counter()
         log.info("perf 판 시작: %s", key)
-        cmd = perf_command(exe, args.project, name)
+        cmd = perf_command(exe, args.project, name, res, args.perf_windowed)
         log_path = build_dir / "logs" / f"perf-{key.replace('#', '_')}.log"
         try:
             text = run_perf_variant(cmd, csv_dir, log_path, args.timeout)
@@ -448,6 +567,171 @@ def perf(args: argparse.Namespace, build_dir: Path) -> dict:
     out["ok"] = all("error" not in r for r in out["variants"].values())
     (build_dir / "results").mkdir(parents=True, exist_ok=True)
     (build_dir / "results" / "perf.json").write_text(
+        json.dumps(out, ensure_ascii=False, indent=1), encoding="utf-8"
+    )
+    return out
+
+
+def _window_rect(pids: set[int]) -> tuple[int, int, int, int] | None:
+    """프로세스(들)의 보이는 최상위 창 중 가장 큰 것의 클라이언트 영역(화면 좌표, 물리 픽셀)"""
+    import ctypes
+    from ctypes import wintypes
+
+    user32 = ctypes.windll.user32
+    found = []
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def each(hwnd, _):
+        pid = wintypes.DWORD()
+        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        if pid.value in pids and user32.IsWindowVisible(hwnd):
+            rc = wintypes.RECT()
+            user32.GetClientRect(hwnd, ctypes.byref(rc))
+            pt = wintypes.POINT(0, 0)
+            user32.ClientToScreen(hwnd, ctypes.byref(pt))
+            w, h = rc.right - rc.left, rc.bottom - rc.top
+            if w > 0 and h > 0:
+                found.append((w * h, hwnd, (pt.x, pt.y, pt.x + w, pt.y + h)))
+        return True
+
+    user32.EnumWindows(each, 0)
+    if not found:
+        return None
+    _, hwnd, rect = max(found)
+    user32.SetForegroundWindow(hwnd)  # 다른 창에 가려지지 않게(막혀도 무시)
+    return rect
+
+
+def run_bench_live(
+    cmd: list[str],
+    csv_dir: Path,
+    shots: list[tuple[str, float]],
+    out_dir: Path,
+    log_path: Path,
+    timeout: float,
+) -> tuple[str, dict]:
+    """게임 창을 띄워 CSV 기록이 시작된 시각을 시퀀스 0 s 로 보고, 정해진 시각마다 창 화면을 PNG 로 저장.
+    CSV 가 끝까지 써지면 프로세스 트리를 끄고 (CSV 본문, 사진별 실제 시각) 반환"""
+    import ctypes
+
+    import psutil
+    from PIL import ImageGrab
+
+    ctypes.windll.user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
+    before = set(csv_dir.glob("*.csv")) if csv_dir.is_dir() else set()
+    out_dir.mkdir(parents=True, exist_ok=True)
+    for old in out_dir.glob("*.png"):
+        old.unlink()
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    taken: dict = {}
+    text = None
+    with open(log_path, "w", encoding="utf-8", errors="replace") as out:
+        proc = subprocess.Popen(
+            cmd,
+            stdin=subprocess.DEVNULL,
+            stdout=out,
+            stderr=subprocess.STDOUT,
+            creationflags=CREATE_NO_WINDOW if os.name == "nt" else 0,
+        )
+        start = time.monotonic()
+        try:
+            t0 = None
+            while t0 is None and time.monotonic() - start < timeout:
+                if csv_dir.is_dir() and set(csv_dir.glob("*.csv")) - before:
+                    t0 = time.monotonic()
+                elif proc.poll() is not None:
+                    break
+                else:
+                    time.sleep(0.05)
+            if t0 is None:
+                raise StepError(f"bench 실패: CSV 기록 시작 안 됨, 로그 {log_path}")
+            pids = {proc.pid} | {c.pid for c in psutil.Process(proc.pid).children(True)}
+            for label, at in shots:
+                wait = t0 + at - time.monotonic()
+                if wait > 0:
+                    time.sleep(wait)
+                rect = _window_rect(pids)
+                if rect is None:
+                    taken[label] = {"error": "게임 창 없음"}
+                    continue
+                img = ImageGrab.grab(bbox=rect, all_screens=True)
+                img.save(out_dir / f"{label}.png")
+                taken[label] = {
+                    "t": round(time.monotonic() - t0, 2),
+                    "size": list(img.size),
+                }
+            while time.monotonic() - start < timeout:
+                new = sorted(set(csv_dir.glob("*.csv")) - before)
+                if new:
+                    try:
+                        body = new[-1].read_text(encoding="utf-8", errors="replace")
+                    except PermissionError:  # 아직 쓰는 중
+                        body = ""
+                    if "[HasHeaderRowAtEnd]" in body:
+                        text = body
+                        break
+                if proc.poll() is not None:
+                    break
+                time.sleep(1.0)
+        finally:
+            _kill_tree(proc.pid)
+            proc.wait(timeout=30)
+    if text is None:
+        raise StepError(f"bench 실패: 완성된 CSV 없음, 로그 {log_path}")
+    return text, taken
+
+
+def bench(args: argparse.Namespace, build_dir: Path, seq: dict) -> dict:
+    """해상도 × 판마다 벤치 맵을 실제 게임 창으로 재생: 구간별 프레임·GPU 시간, 시각별 창 사진(현재 판과의 차이)"""
+    sys.path.insert(0, str(PIPELINE / "unreal"))
+    import shot_image  # 순수 Python PNG 지표
+
+    editor = find_editor(args.editor, args.project)
+    cmd_exe = editor.with_name("UnrealEditor-Cmd.exe")
+    exe = cmd_exe if cmd_exe.is_file() else editor
+    csv_dir = args.project.parent / "Saved" / "Profiling" / "CSV"
+    variants = perf_variants(args.bench_variants or ",".join(BENCH_VARIANTS))
+    shots = shot_times(seq["segments_s"])
+    out: dict = {"map": seq["map"], "shots": shots, "runs": {}}
+    for w, h in parse_res_list(args.bench_res):
+        for name in variants:
+            key = f"{w}x{h}_{name}"
+            t0 = time.perf_counter()
+            log.info("bench 시작: %s", key)
+            cmd = bench_command(exe, args.project, seq, (w, h), name)
+            row: dict = {"res": [w, h], "variant": name}
+            try:
+                text, row["shots"] = run_bench_live(
+                    cmd,
+                    csv_dir,
+                    shots,
+                    build_dir / "bench" / key,
+                    build_dir / "logs" / f"bench-{key}.log",
+                    args.timeout,
+                )
+                row["segments"] = time_segments(text, seq["segments_s"])
+            except (StepError, ValueError) as e:
+                row["error"] = str(e)
+            row["s"] = round(time.perf_counter() - t0, 1)
+            out["runs"][key] = row
+            log.info("bench 끝: %s %s", key, row.get("error", "ok"))
+        base = build_dir / "bench" / f"{w}x{h}_current"
+        for name in variants:
+            key = f"{w}x{h}_{name}"
+            if name == "current" or "error" in out["runs"][key]:
+                continue
+            diffs = {}
+            for label, _ in shots:
+                a, b = base / f"{label}.png", build_dir / "bench" / key / f"{label}.png"
+                if a.is_file() and b.is_file():
+                    try:
+                        diffs[label] = round(shot_image.mean_abs_diff(a, b), 2)
+                    except ValueError as e:  # 창 크기가 다르면
+                        diffs[label] = str(e)
+            out["runs"][key]["diff_vs_current"] = diffs
+    out["ok"] = all("error" not in r for r in out["runs"].values())
+    (build_dir / "results").mkdir(parents=True, exist_ok=True)
+    (build_dir / "results" / "bench_runs.json").write_text(
         json.dumps(out, ensure_ascii=False, indent=1), encoding="utf-8"
     )
     return out
@@ -584,7 +868,9 @@ def build_parser() -> argparse.ArgumentParser:
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     parser.add_argument("space", help="공간 id(spaces/<id>)")
-    parser.add_argument("command", choices=("setup", *STEPS, "all", "ghost", "perf"))
+    parser.add_argument(
+        "command", choices=("setup", *STEPS, "all", "ghost", "perf", "bench")
+    )
     parser.add_argument("--blender", help="blender.exe 경로")
     parser.add_argument("--editor", help="UnrealEditor.exe 경로")
     parser.add_argument(
@@ -615,6 +901,26 @@ def build_parser() -> argparse.ArgumentParser:
         help="perf 비교 판(쉼표, 같은 판 반복 가능, 기본: "
         + ",".join(PERF_DEFAULT)
         + ")",
+    )
+    parser.add_argument(
+        "--perf-res",
+        default=f"{PERF_RES[0]}x{PERF_RES[1]}",
+        help="perf 해상도(기본 1280x720)",
+    )
+    parser.add_argument(
+        "--perf-windowed",
+        action="store_true",
+        help="perf 를 실제 게임 창으로(화면 표시 비용 포함, 기본은 오프스크린)",
+    )
+    parser.add_argument(
+        "--bench-res",
+        default=BENCH_RES,
+        help=f"bench 해상도(쉼표, 기본 {BENCH_RES})",
+    )
+    parser.add_argument(
+        "--bench-variants",
+        default="",
+        help="bench 판(쉼표, 기본: " + ",".join(BENCH_VARIANTS) + ")",
     )
     parser.add_argument(
         "--timeout", type=float, default=1800.0, help="단계별 제한 시간(s)"
@@ -650,6 +956,9 @@ def main(argv: list[str] | None = None) -> int:
             build_dir = REPO / "build" / args.space
             for step in steps_for(args.command):
                 report["steps"][step] = run_step(step, args, space_dir, build_dir)
+                if step == "bench" and report["steps"][step]["ok"]:
+                    seq = read_json(build_dir / "results" / "bench.json")
+                    report["steps"]["bench_runs"] = bench(args, build_dir, seq)
                 if not report["steps"][step]["ok"]:
                     break
     except StepError as e:

@@ -91,3 +91,6 @@ __pycache__/
 # 위 Build/ 가 대소문자 무시로 이미 막지만 의도를 밝히려고 따로 둔다
 /build/
 pipeline/.pylib/
+
+# 성능 비교용 벤치 시퀀스(run_space perf 가 매번 다시 만듦)
+Test/Content/Spaces/*/Bench/
