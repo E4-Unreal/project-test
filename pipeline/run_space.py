@@ -7,6 +7,8 @@
 
 단계: setup(PyYAML 설치) · parts(블렌더 부품) · level(언리얼 임포트·배치) · check(언리얼 검사) · capture(촬영) · all
 - ghost: 카메라 이동 잔상 진단 촬영(all 에 들지 않음, 결과 results/ghost.json)
+- perf: 게임 모드(-game, 기본 맵·PlayerStart 시점) 프레임·GPU 시간 측정, 판마다 새 프로세스(all 에 들지 않음,
+  결과 results/perf.json). 렌더 설정은 그 실행에만 주고 프로젝트 파일은 바꾸지 않음
 - 입력: spaces/<id>/{floorplan,scene,expect}.yaml, 생성물: build/<id>/(parts.blend, fbx/, results/, shots/, logs/)
 - 에디터·블렌더 종료 코드는 판정에 쓰지 않음(언리얼 139 등). 단계 시작 전 결과 JSON 삭제, nonce 대조
 - 언리얼 단계는 에디터 로그의 재질 사용 플래그(bUsedWith…) 경고가 1건이라도 있으면 실패, 그 밖의 Warning·Error 줄 수는 요약
@@ -48,6 +50,56 @@ EDITOR_GLOBS = (
     "C:/Program Files/Epic Games/UE_*/Engine/Binaries/Win64/UnrealEditor.exe",
 )
 CREATE_NO_WINDOW = 0x08000000
+# perf 비교 판: ini = 시작 때만 바뀌는 설정(-ini:Engine:[섹션]:키=값), cmds = 시작 뒤 콘솔 명령
+PERF_RENDER_SECTION = "/Script/Engine.RendererSettings"
+PERF_VARIANTS = {
+    "current": {"ini": {}, "cmds": []},
+    "rt_off": {
+        "ini": {"r.RayTracing": "False"},
+        "cmds": [],
+    },  # 레이 트레이싱 장면 안 만듦
+    "vsm_off": {
+        "ini": {},
+        "cmds": ["r.Shadow.Virtual.Enable 0"],
+    },  # 진단: 가상 그림자 맵 비용
+    "shadows_off": {"ini": {}, "cmds": ["r.ShadowQuality 0"]},  # 진단: 그림자 전체 비용
+    "sp67": {
+        "ini": {},
+        "cmds": ["r.ScreenPercentage 67"],
+    },  # 내부 해상도 67 %(TSR 업스케일)
+    "sp75": {"ini": {}, "cmds": ["r.ScreenPercentage 75"]},
+    # 로컬 조명(RectLight) 가상 그림자 맵 부드러운 그림자 광선 수 줄임(이 프로젝트 Epic 값: 광선 8·광선당 표본 4)
+    "smrt_low": {
+        "ini": {},
+        "cmds": [
+            "r.Shadow.Virtual.SMRT.RayCountLocal 3",
+            "r.Shadow.Virtual.SMRT.SamplesPerRayLocal 4",
+        ],
+    },
+    "lumen_off": {
+        "ini": {},
+        "cmds": ["r.DynamicGlobalIlluminationMethod 0"],
+    },  # 진단 전용
+}
+PERF_DEFAULT = (
+    "current",
+    "rt_off",
+    "vsm_off",
+    "shadows_off",
+    "sp67",
+    "lumen_off",
+    "current",
+)
+PERF_FRAMES = 900  # CSV 기록 프레임(맵 로드 직후부터)
+PERF_SKIP = 300  # 그중 앞쪽 예열(셰이더·Lumen 수렴) 버림
+PERF_RES = (1280, 720)
+PERF_TIMES = (
+    "FrameTime",
+    "GameThreadTime",
+    "RenderThreadTime",
+    "RHIThreadTime",
+    "GPUTime",
+)
 # 재질 사용 플래그 빠짐 경고: "MapCheck: Warning: … 머티리얼에 bUsedWithNanite 사용 플래그가 빠져 있었습니다"
 # (에디터 언어에 따라 문구 다름). 같은 이름이 든 "LogMaterial: Display: … needed to have new flag set" 은
 # 플래그를 켤 때(스크립트의 set_material_usage 포함) 늘 나오는 안내라 세지 않음
@@ -67,6 +119,97 @@ def steps_for(command: str) -> list[str]:
     if command == "all":
         return list(STEPS)
     return [command]
+
+
+def perf_variants(text: str) -> list[str]:
+    """'current,rt_off'(빈 값이면 기본) → 판 이름 목록. 같은 판을 다시 적으면 흔들림 측정용으로 한 번 더"""
+    names = [v.strip() for v in text.split(",") if v.strip()] or list(PERF_DEFAULT)
+    unknown = sorted(set(names) - set(PERF_VARIANTS))
+    if unknown:
+        raise StepError(
+            f"perf 판 읽기 실패: 모르는 판 {unknown}(허용 {list(PERF_VARIANTS)})"
+        )
+    return names
+
+
+def run_keys(names: list[str]) -> list[str]:
+    """반복된 판 이름에 #2, #3 을 붙인 결과 키"""
+    seen: dict[str, int] = {}
+    out = []
+    for n in names:
+        seen[n] = seen.get(n, 0) + 1
+        out.append(n if seen[n] == 1 else f"{n}#{seen[n]}")
+    return out
+
+
+def _p95(values: list[float]) -> float:
+    s = sorted(values)
+    return s[min(len(s) - 1, round(0.95 * (len(s) - 1)))]
+
+
+def parse_csv_profile(text: str, skip: int) -> dict:
+    """CSV 프로파일러 출력 → 앞 skip 프레임을 뺀 시간(ms) 평균·p95, GPU 패스 평균 상위 10.
+    끝에 [HasHeaderRowAtEnd] 가 있으면 그 앞 줄이 완전한 머리(기록 중 늘어난 열 포함)"""
+    import csv
+    import io
+
+    rows = [r for r in csv.reader(io.StringIO(text)) if r]
+    if not rows:
+        raise ValueError("CSV 읽기 실패: 빈 파일")
+    if rows[-1][0] == "[HasHeaderRowAtEnd]":
+        header, data = rows[-2], rows[1:-2]
+    else:
+        header, data = rows[0], rows[1:]
+    data = data[skip:]
+    if not data:
+        raise ValueError(f"CSV 읽기 실패: 예열 {skip} 프레임 뒤 남은 프레임 없음")
+    col = {name: i for i, name in enumerate(header)}
+
+    def series(name: str) -> list[float]:
+        i = col.get(name)
+        if i is None:
+            return []
+        return [float(r[i]) for r in data if i < len(r) and r[i] != ""]
+
+    out: dict = {"frames": len(data)}
+    for name in PERF_TIMES:
+        v = series(name)
+        if v:
+            out[name] = {"mean": round(sum(v) / len(v), 2), "p95": round(_p95(v), 2)}
+    if "FrameTime" in out:
+        out["fps"] = round(1000.0 / out["FrameTime"]["mean"], 1)
+    passes = []
+    for name in header:
+        if name.startswith("GPU/") and name != "GPU/Total":
+            v = series(name)
+            if v:
+                passes.append((round(sum(v) / len(v), 2), name[4:]))
+    out["gpu_passes"] = [
+        {"pass": n, "ms": m} for m, n in sorted(passes, reverse=True)[:10]
+    ]
+    return out
+
+
+def perf_command(editor: Path, project: Path, variant: str) -> list[str]:
+    """게임 모드 측정 명령. CSV 기록은 맵 로드 뒤 콘솔로 시작
+    (명령줄 -csvCaptureFrames 는 RHI 초기화 전에 레이 트레이싱 확인을 불러 UE 5.7 어서션 실패)"""
+    v = PERF_VARIANTS[variant]
+    cmds = ["r.VSync 0", "t.MaxFPS 0", "r.GPUCsvStatsEnabled 1", *v["cmds"]]
+    cmds.append(f"csvprofile frames={PERF_FRAMES}")
+    cmd = [
+        str(editor),
+        str(project),
+        "-game",
+        "-RenderOffscreen",
+        "-unattended",
+        "-nosound",
+        f"-ResX={PERF_RES[0]}",
+        f"-ResY={PERF_RES[1]}",
+        "-ExecCmds=" + ",".join(cmds),
+    ]
+    for key, value in v["ini"].items():
+        cmd.append(f"-ini:Engine:[{PERF_RENDER_SECTION}]:{key}={value}")
+    return cmd
 
 
 def judge(result: dict | None, nonce: str) -> tuple[bool, str]:
@@ -217,6 +360,99 @@ def run_process(cmd: list[str], env: dict, log_path: Path, timeout: float) -> in
             ) from None
 
 
+def _kill_tree(pid: int) -> None:
+    import psutil
+
+    try:
+        parent = psutil.Process(pid)
+        for child in parent.children(recursive=True):
+            child.kill()
+        parent.kill()
+    except psutil.NoSuchProcess:
+        pass
+
+
+def run_perf_variant(
+    cmd: list[str], csv_dir: Path, log_path: Path, timeout: float
+) -> str:
+    """게임을 띄워 새 CSV 가 끝까지 써지면([HasHeaderRowAtEnd]) 프로세스 트리를 끄고 CSV 본문 반환.
+    콘솔로 시작한 기록은 끝나도 게임이 저절로 꺼지지 않음"""
+    before = set(csv_dir.glob("*.csv")) if csv_dir.is_dir() else set()
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    flags = CREATE_NO_WINDOW if os.name == "nt" else 0
+    text = None
+    with open(log_path, "w", encoding="utf-8", errors="replace") as out:
+        proc = subprocess.Popen(
+            cmd,
+            stdin=subprocess.DEVNULL,
+            stdout=out,
+            stderr=subprocess.STDOUT,
+            creationflags=flags,
+        )
+        t0 = time.monotonic()
+        try:
+            while time.monotonic() - t0 < timeout:
+                new = (
+                    sorted(set(csv_dir.glob("*.csv")) - before)
+                    if csv_dir.is_dir()
+                    else []
+                )
+                if new:
+                    try:
+                        body = new[-1].read_text(encoding="utf-8", errors="replace")
+                    except PermissionError:  # 게임이 아직 쓰는 중(Windows 파일 잠금)
+                        body = ""
+                    if "[HasHeaderRowAtEnd]" in body:
+                        text = body
+                        break
+                if proc.poll() is not None:
+                    break
+                time.sleep(2.0)
+        finally:
+            _kill_tree(proc.pid)
+            proc.wait(timeout=30)
+    if text is None:
+        raise StepError(
+            f"perf 측정 실패: 완성된 CSV 없음(종료 코드 {proc.returncode}), 로그 {log_path}"
+        )
+    return text
+
+
+def perf(args: argparse.Namespace, build_dir: Path) -> dict:
+    """판마다 게임 모드를 새로 띄워 프레임·GPU 시간 측정"""
+    editor = find_editor(args.editor, args.project)
+    cmd_exe = editor.with_name("UnrealEditor-Cmd.exe")
+    exe = cmd_exe if cmd_exe.is_file() else editor
+    csv_dir = args.project.parent / "Saved" / "Profiling" / "CSV"
+    names = perf_variants(args.perf_variants)
+    out: dict = {
+        "res": list(PERF_RES),
+        "frames": PERF_FRAMES,
+        "skip": PERF_SKIP,
+        "variants": {},
+    }
+    for key, name in zip(run_keys(names), names):
+        t0 = time.perf_counter()
+        log.info("perf 판 시작: %s", key)
+        cmd = perf_command(exe, args.project, name)
+        log_path = build_dir / "logs" / f"perf-{key.replace('#', '_')}.log"
+        try:
+            text = run_perf_variant(cmd, csv_dir, log_path, args.timeout)
+            row = parse_csv_profile(text, PERF_SKIP)
+        except (StepError, ValueError) as e:
+            row = {"error": str(e)}
+        row["settings"] = PERF_VARIANTS[name]
+        row["s"] = round(time.perf_counter() - t0, 1)
+        out["variants"][key] = row
+        log.info("perf 판 끝: %s fps=%s", key, row.get("fps"))
+    out["ok"] = all("error" not in r for r in out["variants"].values())
+    (build_dir / "results").mkdir(parents=True, exist_ok=True)
+    (build_dir / "results" / "perf.json").write_text(
+        json.dumps(out, ensure_ascii=False, indent=1), encoding="utf-8"
+    )
+    return out
+
+
 def read_json(path: Path) -> dict | None:
     if not path.is_file():
         return None
@@ -348,7 +584,7 @@ def build_parser() -> argparse.ArgumentParser:
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     parser.add_argument("space", help="공간 id(spaces/<id>)")
-    parser.add_argument("command", choices=("setup", *STEPS, "all", "ghost"))
+    parser.add_argument("command", choices=("setup", *STEPS, "all", "ghost", "perf"))
     parser.add_argument("--blender", help="blender.exe 경로")
     parser.add_argument("--editor", help="UnrealEditor.exe 경로")
     parser.add_argument(
@@ -374,6 +610,13 @@ def build_parser() -> argparse.ArgumentParser:
         help="ghost 비교 판(쉼표, 기본 전부: current,lumen_temporal_off,fxaa,taa,screen_traces_off,hwrt_on,hwrt_off)",
     )
     parser.add_argument(
+        "--perf-variants",
+        default="",
+        help="perf 비교 판(쉼표, 같은 판 반복 가능, 기본: "
+        + ",".join(PERF_DEFAULT)
+        + ")",
+    )
+    parser.add_argument(
         "--timeout", type=float, default=1800.0, help="단계별 제한 시간(s)"
     )
     return parser
@@ -397,6 +640,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.command == "setup":
             report["steps"]["setup"] = setup(args)
+        elif args.command == "perf":
+            report["steps"]["perf"] = perf(args, REPO / "build" / args.space)
         else:
             if not (PYLIB / "yaml" / "__init__.py").is_file():
                 raise StepError(

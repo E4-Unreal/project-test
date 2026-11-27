@@ -447,6 +447,13 @@ GHOST_VARIANTS = {
     "screen_traces_off": {"r.Lumen.ScreenProbeGather.ScreenTraces": 0},
     "hwrt_on": {"r.Lumen.HardwareRayTracing": 1},
     "hwrt_off": {"r.Lumen.HardwareRayTracing": 0},
+    # 성능 후보의 화질 비교용(run_space perf 판과 같은 값)
+    "sp67": {"r.ScreenPercentage": 67},
+    "sp75": {"r.ScreenPercentage": 75},
+    "smrt_low": {
+        "r.Shadow.Virtual.SMRT.RayCountLocal": 3,
+        "r.Shadow.Virtual.SMRT.SamplesPerRayLocal": 4,
+    },
 }
 GHOST_TIMEOUT_S = 3600.0
 

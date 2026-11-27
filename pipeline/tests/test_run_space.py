@@ -77,3 +77,63 @@ def test_scan_editor_log_ignores_other_lines():
         "LogInit: Warning: bUsedWithNanite mentioned without the f-word\nLogTemp: ok\n"
     )
     assert run_space.scan_editor_log(text)["usage_flag"] == 0
+
+
+# --- perf: 게임 모드 CSV 프로파일 ---------------------------------------------------------
+def _csv_profile(
+    frames: list[tuple[float, float, float]], late_col: bool = True
+) -> str:
+    """실제 출력과 같은 모양: 첫 줄 머리, 프레임 줄, 끝에 열이 늘어난 완전한 머리 + [HasHeaderRowAtEnd]"""
+    head = ["EVENTS", "FrameTime", "GPUTime", "GPU/Lumen"]
+    lines = [",".join(head)]
+    for ft, gpu, lumen in frames:
+        lines.append(f",{ft},{gpu},{lumen}" + (",0.5" if late_col else ""))
+    lines.append(",".join(head + (["GPU/Shadows"] if late_col else [])))
+    lines.append("[HasHeaderRowAtEnd],1,[platform],Windows")
+    return "\n".join(lines) + "\n"
+
+
+def test_parse_csv_profile_skips_warmup_and_reads_end_header():
+    text = _csv_profile([(100.0, 99.0, 50.0)] * 3 + [(30.0, 29.0, 10.0)] * 4)
+    out = run_space.parse_csv_profile(text, skip=3)
+    assert out["frames"] == 4
+    assert out["FrameTime"] == {"mean": 30.0, "p95": 30.0}
+    assert out["fps"] == pytest.approx(33.3)
+    # 끝 머리에만 있는 열(GPU/Shadows)도 읽고, 패스는 평균 큰 순
+    assert out["gpu_passes"] == [
+        {"pass": "Lumen", "ms": 10.0},
+        {"pass": "Shadows", "ms": 0.5},
+    ]
+
+
+def test_parse_csv_profile_without_end_header():
+    text = "EVENTS,FrameTime\n,10\n,20\n"
+    out = run_space.parse_csv_profile(text, skip=0)
+    assert out["FrameTime"]["mean"] == 15.0
+
+
+@pytest.mark.parametrize("text", ["", _csv_profile([(1.0, 1.0, 1.0)])])
+def test_parse_csv_profile_rejects_empty(text):
+    with pytest.raises(ValueError, match="CSV 읽기 실패"):
+        run_space.parse_csv_profile(text, skip=5)
+
+
+def test_perf_variants_default_repeats_current_and_rejects_unknown():
+    names = run_space.perf_variants("")
+    assert names[0] == names[-1] == "current"
+    assert run_space.run_keys(names)[-1] == "current#2"
+    with pytest.raises(run_space.StepError, match="모르는 판"):
+        run_space.perf_variants("current,turbo")
+
+
+def test_perf_command_puts_ini_override_and_starts_csv_after_load(tmp_path):
+    cmd = run_space.perf_command(tmp_path / "ue.exe", tmp_path / "p.uproject", "rt_off")
+    assert "-game" in cmd and "-RenderOffscreen" in cmd
+    assert not any(c.startswith("-csvCaptureFrames") for c in cmd)
+    exec_cmds = next(c for c in cmd if c.startswith("-ExecCmds="))
+    assert exec_cmds.endswith(f"csvprofile frames={run_space.PERF_FRAMES}")
+    assert "-ini:Engine:[/Script/Engine.RendererSettings]:r.RayTracing=False" in cmd
+
+
+def test_perf_is_separate_command():
+    assert "perf" not in run_space.steps_for("all")

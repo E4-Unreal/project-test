@@ -30,6 +30,7 @@ PyYAML 은 `pipeline/.pylib`(gitignore)에 둔다.
 uv run --script pipeline/run_space.py <id> setup          # 처음 한 번: 블렌더 파이썬으로 pyyaml==6.0.3 을 .pylib 에 설치
 uv run --script pipeline/run_space.py <id> all            # parts → level → check → capture
 uv run --script pipeline/run_space.py <id> ghost [--ghost-variants current,fxaa]   # 카메라 이동 잔상 진단(all 에 없음)
+uv run --script pipeline/run_space.py <id> perf [--perf-variants current,sp67]     # 게임 모드 FPS·GPU 패스 측정(all 에 없음)
 uv run --script pipeline/run_space.py <id> {parts|level|check|capture} \
   [--blender EXE] [--editor EXE] [--project .uproject] [--scalability 0,1,2,3,4] [--rebuild-shared] [--timeout s]
 uvx --with pyyaml==6.0.3 --with psutil pytest -q pipeline/tests   # 공간마다 expect.yaml 로 매개변수화
@@ -110,6 +111,11 @@ uvx --with pyyaml==6.0.3 --with psutil pytest -q pipeline/tests   # 공간마다
   `ghost` 진단에서 하드웨어 경로만 켜고 끈 비교: 회전 멈춘 직후 차이 8.28 → 2.14, 올려다본 천장 휘도 96 → 137, 천장 얼룩
   2.81 → 1.54(0~255). TSR 대신 TAA·FXAA 는 얼룩·잔상이 그대로라 원인이 아니다. 얼룩이 생기는 내부 원인(Nanite 대체
   메시·RT 프록시 등)은 확인하지 못했다.
+- `perf` 측정: 에디터 없이 게임 모드(`-game -RenderOffscreen`, 1280×720, 기본 맵 PlayerStart)를 판마다 새로 띄워 CSV
+  프로파일러로 900 프레임 기록(앞 300 버림) → FPS·GPU 시간·GPU 패스 상위(`r.GPUCsvStatsEnabled`). 판 설정은 그 실행에만
+  준다. 명령줄 `-csvCaptureFrames` 는 UE 5.7 에서 RHI 초기화 전 레이 트레이싱 확인 어서션으로 바로 죽어 맵 로드 뒤 콘솔로
+  시작한다. 2026-11-28 측정(780M): 현재 31.4 FPS, 가장 큰 패스 Lights 18 ms(RectLight 9개 셰이딩·그림자),
+  레이 트레이싱 전체 끔은 차이 없음.
 - `ghost` 진단: 수평 이동과 올려다본 채 좌우 회전을 찍어 멈춘 직후·수렴 뒤 차이, 올려다본 천장 휘도, 얼룩 지표를 낸다.
   판끼리 Lumen 상태가 남으므로(천장 숨김 뒤 햇빛 든 상태가 600 프레임 넘게 남았다) 판 비교는 `--ghost-variants` 로 판마다
   따로 실행한다. 프레임 시간(`frame_ms`)은 에디터 틱 간격이라 FPS 상한에 걸려 렌더 비용 비교에 쓸 수 없다.
