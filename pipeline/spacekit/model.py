@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from . import parts as P
@@ -40,6 +40,7 @@ class Placement:
     movable: bool = False
     light: dict = field(default_factory=dict)
     open: Pose | None = None  # 열린 자세(닫힌 자세에 더하는 증분), 문짝·창짝만
+    attach_to: str | None = None  # 붙을 본체 액터 라벨(유리)
 
 
 @dataclass(frozen=True)
@@ -69,6 +70,34 @@ def _place(
     """틀 원점(원본 xy, z) + 벽 각도로 돌린 로컬 → 원본 좌표"""
     rx, ry = rotate((local[0], local[1]), angle)
     return (frame_origin[0] + rx, frame_origin[1] + ry, frame_origin[2] + local[2])
+
+
+def _split_glass(
+    parts: dict[str, P.Part], placements: list[Placement]
+) -> tuple[dict[str, P.Part], list[Placement]]:
+    """유리 있는 부품을 본체 + <부품>_Glass 로 나누고, 유리 배치는 같은 피벗·위치로 본체에 붙임"""
+    out_parts: dict[str, P.Part] = {}
+    glass_of: dict[str, str] = {}
+    for name, part in parts.items():
+        body, glass = P.split_glass(part)
+        out_parts[name] = body
+        if glass is not None:
+            _add_part(out_parts, glass)
+            glass_of[name] = glass.name
+    extra = [
+        replace(
+            p,
+            label=f"{p.label}_Glass",
+            kind="glass",
+            mesh=glass_of[p.mesh],
+            light={},
+            open=None,  # 본체에 붙어 함께 움직임
+            attach_to=p.label,
+        )
+        for p in placements
+        if p.mesh in glass_of
+    ]
+    return out_parts, placements + extra
 
 
 def room_folders(rooms: dict[str, Room], config: SpaceConfig) -> dict[str, str]:
@@ -315,6 +344,7 @@ def build_model(space_dir: Path) -> Model:
                     light=light,
                 )
 
+    parts, placements = _split_glass(parts, placements)
     labels = [p.label for p in placements]
     if len(labels) != len(set(labels)):
         raise ValueError("배치 라벨 중복")

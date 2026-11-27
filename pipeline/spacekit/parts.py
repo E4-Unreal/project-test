@@ -6,7 +6,7 @@
 from __future__ import annotations
 
 import itertools
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from .coords import EPS
 from .floorplan import Opening, Wall
@@ -95,6 +95,24 @@ class Part:
 
     def slots(self) -> list[str]:
         return sorted({b.slot for b in self.boxes})
+
+
+def split_glass(part: Part) -> tuple[Part, Part | None]:
+    """유리 상자를 <부품>_Glass(Nanite 끔)로 떼고 본체는 Nanite 켬(반투명 재질은 Nanite 불가).
+
+    - 유리 충돌: 본체가 복잡 충돌(틀 고정 유리)이면 복잡 충돌, 상자 충돌(문짝·창짝)이면 본체 상자가 덮으므로 없음
+    """
+    glass = tuple(b for b in part.boxes if b.slot == SLOT_GLASS)
+    if not glass:
+        return replace(part, nanite=True), None
+    body = tuple(b for b in part.boxes if b.slot != SLOT_GLASS)
+    if not body:
+        raise ValueError(f"메시 {part.name} 유리 분리 실패: 유리만 있는 부품")
+    collision = "complex" if part.collision == "complex" else "none"
+    return (
+        replace(part, boxes=body, nanite=True),
+        Part(f"{part.name}_Glass", "glass", glass, collision, nanite=False),
+    )
 
 
 def ue_mesh_bounds(part: Part) -> tuple[float, ...]:

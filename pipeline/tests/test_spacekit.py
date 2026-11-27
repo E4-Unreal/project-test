@@ -341,3 +341,26 @@ def test_single_swing_rejected(tmp_path):
 
     with pytest.raises(ValueError, match="쌍여닫이만 지원"):
         build_model(_copy_space(tmp_path, plan_edit=single))
+
+
+# --- Nanite·유리 분리 -----------------------------------------------------------------
+def test_glass_split(case):
+    model, expect = case
+    by_label = {p.label: p for p in model.placements}
+    for label in expect.get("glass_bodies", []):
+        body, glass = by_label[label], by_label.get(f"{label}_Glass")
+        assert glass is not None, label
+        assert glass.attach_to == label and glass.mesh == f"{body.mesh}_Glass"
+        assert glass.location == body.location and glass.yaw == body.yaw
+        assert glass.movable == body.movable and glass.open is None
+        assert model.parts[body.mesh].nanite and not model.parts[glass.mesh].nanite
+        assert parts.SLOT_GLASS not in model.parts[body.mesh].slots()
+        assert model.parts[glass.mesh].slots() == [parts.SLOT_GLASS]
+    for label in expect.get("no_glass", []):
+        assert f"{label}_Glass" not in by_label, label
+
+
+def test_nanite_only_without_glass(case):
+    model, _ = case
+    for part in model.parts.values():
+        assert part.nanite == (parts.SLOT_GLASS not in part.slots()), part.name

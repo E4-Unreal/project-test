@@ -118,6 +118,19 @@ def check_actors(model, paths, failures: list) -> dict:
                 failures.append(
                     f"{lbl} 메시 {mesh.get_name() if mesh else None} ≠ {p.mesh}"
                 )
+    for p in model.placements:
+        if not p.attach_to or p.label not in actors or p.attach_to not in actors:
+            continue
+        child, parent = actors[p.label], actors[p.attach_to]
+        got = child.get_attach_parent_actor()
+        if got is None or got.get_actor_label() != p.attach_to:
+            failures.append(
+                f"{p.label} 부착 {got.get_actor_label() if got else None} ≠ {p.attach_to}"
+            )
+        cm = child.static_mesh_component.mobility
+        pm = parent.static_mesh_component.mobility
+        if cm != pm:
+            failures.append(f"{p.label} mobility {cm} ≠ 본체 {pm}")
     return actors
 
 

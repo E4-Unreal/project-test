@@ -75,7 +75,7 @@ traces_m:
   - {name: door_D1_closed, start: [0.9, 6.5, 1.0], end: [0.9, 7.6, 1.0], expect: Door_D1_LeafL}  # 왼쪽 문짝(유리 x 1.12~1.30 피함)
   - {name: door_D2_closed, start: [8.75, 9.5, 1.0], end: [8.75, 10.6, 1.0], expect: Door_D2_LeafL}
   - {name: wall_W5, start: [5.0, 6.5, 0.5], end: [5.0, 7.6, 0.5], expect: Wall_W5}
-  - {name: window_N3_fixed, start: [2.8, 0.6, 1.4], end: [2.8, -0.6, 1.4], expect: Window_N3_Frame}  # 아래 고정 칸(1.05~1.70)
+  - {name: window_N3_fixed, start: [2.8, 0.6, 1.4], end: [2.8, -0.6, 1.4], expect: Window_N3_Frame_Glass}  # 아래 고정 칸(1.05~1.70) 고정 유리
   - {name: window_N3_sliding, start: [2.3, 0.6, 2.2], end: [2.3, -0.6, 2.2], expect: Window_N3_Sash_10}  # 위 미닫이 서쪽 칸
   - {name: ceiling_R02, start: [3.0, 3.54, 2.5], end: [3.0, 3.54, 3.2], expect: Ceiling_R02}
 
@@ -83,3 +83,7 @@ traces_m:
 open_side: {D1: north, D2: south, D3: south}
 # 위걸이 창짝의 아래 가장자리가 열려 나가는 방위(방 바깥쪽: 서쪽 외벽 W4 의 창은 서쪽)
 window_out_side: {N1: west, N2: west}
+
+# 유리 분리: 유리가 있는 부품은 본체(Nanite) + <부품>_Glass(Nanite 아님). 문짝은 왼쪽(LeafL)만 비전 유리
+glass_bodies: [Door_D1_LeafL, Door_D2_LeafL, Door_D3_LeafL, Window_N1_Frame, Window_N1_Sash_00, Window_N5_Frame]
+no_glass: [Door_D1_LeafR, Door_D1_Frame, Wall_W1]

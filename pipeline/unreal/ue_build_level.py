@@ -209,16 +209,25 @@ def ensure_shared_materials(rebuild: bool) -> tuple[dict, dict]:
     return out, {"created": created, "kept": kept, "rebuild": rebuild}
 
 
-def setup_meshes(model, meshes: dict, materials: dict) -> dict:
+def apply_nanite(sms, mesh, enabled: bool) -> str:
+    """Nanite 켜기·끄기와 메시 다시 빌드. 쓴 API 이름(set_nanite_settings 가 없으면 속성 설정 경로)"""
+    settings = mesh.get_editor_property("nanite_settings")
+    settings.set_editor_property("enabled", enabled)
+    if hasattr(sms, "set_nanite_settings"):
+        sms.set_nanite_settings(mesh, settings, apply_changes=True)
+        return "StaticMeshEditorSubsystem.set_nanite_settings"
+    # 대안: UObject 속성 설정은 PostEditChangeProperty 를 불러 메시를 다시 빌드
+    mesh.set_editor_property("nanite_settings", settings)
+    return "set_editor_property"
+
+
+def setup_meshes(model, meshes: dict, materials: dict) -> tuple[dict, list]:
     sms = unreal.get_editor_subsystem(unreal.StaticMeshEditorSubsystem)
     info = {}
+    apis = set()
     for name, mesh in meshes.items():
         part = model.parts[name]
-        nanite = mesh.get_editor_property("nanite_settings")
-        nanite.set_editor_property(
-            "enabled", False
-        )  # 반투명 유리 불가·저폴리 건축 메시
-        mesh.set_editor_property("nanite_settings", nanite)
+        apis.add(apply_nanite(sms, mesh, part.nanite))
         slots = []
         for i, sm in enumerate(mesh.static_materials):
             slot = str(sm.material_slot_name)
@@ -248,9 +257,10 @@ def setup_meshes(model, meshes: dict, materials: dict) -> dict:
         info[name] = {
             "slots": slots,
             "collision": part.collision,
+            "nanite": part.nanite,
             "simple_shapes": sms.get_simple_collision_count(mesh),
         }
-    return info
+    return info, sorted(apis)
 
 
 def delete_import_leftovers(meshes: dict, paths: uc.SpacePaths) -> list:
@@ -281,6 +291,7 @@ def build_li_level(model, meshes: dict, paths: uc.SpacePaths) -> dict:
     if not les.new_level(paths.li_path):
         raise RuntimeError(f"레벨 생성 실패: {paths.li_path}")
     counts = {}
+    spawned = {}
     for p in model.placements:
         loc = unreal.Vector(*p.location)
         if p.kind == "rect_light":
@@ -307,6 +318,14 @@ def build_li_level(model, meshes: dict, paths: uc.SpacePaths) -> dict:
                 comp.set_collision_enabled(unreal.CollisionEnabled.NO_COLLISION)
         actor.tags = paths.tags(p.ident, p.kind)
         counts[p.kind] = counts.get(p.kind, 0) + 1
+        spawned[p.label] = actor
+    rule = unreal.AttachmentRule.KEEP_WORLD
+    for p in model.placements:
+        if p.attach_to:
+            # 유리는 본체와 같은 피벗·위치라 월드 유지로 붙여도 상대 변환 0
+            spawned[p.label].attach_to_actor(
+                spawned[p.attach_to], "", rule, rule, rule, False
+            )
     if not les.save_current_level():
         raise RuntimeError(f"레벨 저장 실패: {paths.li_path}")
     return counts
@@ -404,7 +423,7 @@ def build(result: dict) -> None:
     materials, result["shared_materials"] = ensure_shared_materials(
         os.environ.get("SPACE_REBUILD_SHARED") == "1"
     )
-    result["mesh_setup"] = setup_meshes(model, meshes, materials)
+    result["mesh_setup"], result["nanite_api"] = setup_meshes(model, meshes, materials)
     result["removed_import_leftovers"] = delete_import_leftovers(meshes, paths)
     if not unreal.EditorAssetLibrary.save_directory(paths.root, only_if_is_dirty=False):
         raise RuntimeError(f"{paths.root} 저장 실패")
