@@ -219,6 +219,23 @@ def check_env_lights(failures: list) -> dict:
     return out
 
 
+RENDER_CVARS = {
+    # Lumen 하드웨어 레이 트레이싱 끔: 켜면 올려다본 천장 가운데 어두운 사각 얼룩·회전 잔상(ghost 진단으로 확인)
+    "r.Lumen.HardwareRayTracing": 0,
+}
+
+
+def check_render_cvars(failures: list) -> dict:
+    """프로젝트 렌더 설정(DefaultEngine.ini) 적용 값"""
+    out = {}
+    for cv, want in RENDER_CVARS.items():
+        got = unreal.SystemLibrary.get_console_variable_int_value(cv)
+        out[cv] = got
+        if got != want:
+            failures.append(f"렌더 설정 {cv}={got} ≠ {want}(DefaultEngine.ini)")
+    return out
+
+
 def check_independent(expect: dict, actors: dict, failures: list) -> dict:
     out = {}
     for lbl, spec in (expect.get("actor_bounds_m") or {}).items():
@@ -420,6 +437,7 @@ class CheckRunner:
             )
         self.result["default_maps"] = check_default_maps(self.paths, self.failures)
         self.result["env_lights"] = check_env_lights(self.failures)
+        self.result["render_cvars"] = check_render_cvars(self.failures)
         # 열림 방향은 로드된 LI 액터를 움직여 보고 저장하지 않음(LI 레벨을 더럽히지 않게 메인 맵에서)
         actors = {a.get_actor_label(): a for a in uc.space_actors(self.paths.space_id)}
         self.result["open_directions"] = check_open_directions(
