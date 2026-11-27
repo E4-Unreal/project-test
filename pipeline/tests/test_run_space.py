@@ -41,3 +41,15 @@ def test_parse_scalability_rejects(text):
 
 def test_unknown_space_is_usage_error(capsys):
     assert run_space.main(["no-such-space", "parts"]) == run_space.EXIT_USAGE
+
+
+def test_ghost_is_separate_command():
+    assert run_space.steps_for("ghost") == ["ghost"]
+    assert "ghost" not in run_space.steps_for("all")
+    assert run_space.UE_STEPS["ghost"] == ("ue_capture.py", "ghost")
+
+
+def test_summarize_ghost_keeps_metrics():
+    gt = {"realtime": {"diff": 3.4}, "variants": {"current": {"diff": 2.0}}}
+    out = run_space.summarize("ghost", {"ghost_test": gt, "scalability_restored": True})
+    assert out["ghost_test"] == gt and out["scalability_restored"] is True

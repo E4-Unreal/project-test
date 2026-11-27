@@ -6,6 +6,7 @@
 """공간 하나를 블렌더·언리얼 단계로 실행(창 없이), 단계별 결과 JSON 의 ok·nonce 로 판정.
 
 단계: setup(PyYAML 설치) · parts(블렌더 부품) · level(언리얼 임포트·배치) · check(언리얼 검사) · capture(촬영) · all
+- ghost: 카메라 이동 잔상 진단 촬영(all 에 들지 않음, 결과 results/ghost.json)
 - 입력: spaces/<id>/{floorplan,scene,expect}.yaml, 생성물: build/<id>/(parts.blend, fbx/, results/, shots/, logs/)
 - 에디터·블렌더 종료 코드는 판정에 쓰지 않음(언리얼 139 등). 단계 시작 전 결과 JSON 삭제, nonce 대조
 - 증분 실행 없음(사용자 결정: 최적화는 나중)
@@ -38,6 +39,7 @@ UE_STEPS = {
     "level": ("ue_build_level.py", "level"),
     "check": ("ue_check_level.py", "check"),
     "capture": ("ue_capture.py", "capture"),
+    "ghost": ("ue_capture.py", "ghost"),
 }
 BLENDER_GLOBS = ("C:/Program Files/Blender Foundation/Blender */blender.exe",)
 EDITOR_GLOBS = (
@@ -87,6 +89,9 @@ def summarize(step: str, result: dict | None) -> dict:
         out["failure_count"] = len(result["failures"])
     if result.get("error"):
         out["error"] = result["error"].strip().splitlines()[-3:]
+    if step == "ghost":
+        out["ghost_test"] = result.get("ghost_test", {})
+        out["scalability_restored"] = result.get("scalability_restored")
     if step == "capture":
         out["ceiling_luma"] = result.get("ceiling_luma", {})
         out["scalability_restored"] = result.get("scalability", {}).get("restored")
@@ -217,6 +222,8 @@ def run_step(
             "SPACE_RUN_NONCE": nonce,
             "SPACE_CAPTURE_SCALABILITY": ",".join(str(v) for v in args.scalability),
             "SPACE_REBUILD_SHARED": "1" if args.rebuild_shared else "0",
+            "SPACE_CAPTURE_MODE": "ghost" if step == "ghost" else "shots",
+            "SPACE_GHOST_VARIANTS": args.ghost_variants,
             "PYTHONUTF8": "1",
         }
     )
@@ -286,7 +293,7 @@ def build_parser() -> argparse.ArgumentParser:
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     parser.add_argument("space", help="공간 id(spaces/<id>)")
-    parser.add_argument("command", choices=("setup", *STEPS, "all"))
+    parser.add_argument("command", choices=("setup", *STEPS, "all", "ghost"))
     parser.add_argument("--blender", help="blender.exe 경로")
     parser.add_argument("--editor", help="UnrealEditor.exe 경로")
     parser.add_argument(
@@ -305,6 +312,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--rebuild-shared",
         action="store_true",
         help="공용 재질(/Game/Spaces/Shared) 다시 만들기",
+    )
+    parser.add_argument(
+        "--ghost-variants",
+        default="",
+        help="ghost 비교 판(쉼표, 기본 전부: current,lumen_temporal_off,fxaa)",
     )
     parser.add_argument(
         "--timeout", type=float, default=1800.0, help="단계별 제한 시간(s)"

@@ -9,15 +9,14 @@
 
 import math
 import os
-import struct
 import sys
 import time
 import traceback
-import zlib
 
 import unreal
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import shot_image
 import ue_common as uc
 
 RES = (1920, 1080)
@@ -31,57 +30,6 @@ CEILING_BAND = 0.12  # 실내 사진 위쪽 12 % 띠 = 천장
 CEILING_MIN_LUMA = 60.0  # 0~255, 이보다 어두우면 천장 검게 나옴으로 판정(가정 임계값)
 DEFAULT_SCALABILITY = 3  # Epic. 무인 실행 기본값 Low 는 Lumen GI 가 꺼짐
 SG_SETTLE_FRAMES = 300  # 확장성 바꾼 뒤 Lumen 다시 수렴할 때까지 기다리는 프레임
-
-
-def png_band_luma(path: str, band: float) -> float:
-    """8비트 RGB/RGBA PNG 위쪽 band 비율 행의 평균 휘도(Rec.709)"""
-    with open(path, "rb") as f:
-        data = f.read()
-    if data[:8] != b"\x89PNG\r\n\x1a\n":
-        raise ValueError(f"PNG 읽기 실패: 머리 아님 ({path})")
-    pos, idat, w, h, bpp = 8, [], 0, 0, 3
-    while pos < len(data):
-        length, ctype = struct.unpack(">I4s", data[pos : pos + 8])
-        body = data[pos + 8 : pos + 8 + length]
-        if ctype == b"IHDR":
-            w, h, depth, color, _, _, interlace = struct.unpack(">IIBBBBB", body)
-            if depth != 8 or color not in (2, 6) or interlace:
-                raise ValueError(
-                    f"PNG 읽기 실패: 지원하지 않는 형식 depth={depth} color={color} ({path})"
-                )
-            bpp = 3 if color == 2 else 4
-        elif ctype == b"IDAT":
-            idat.append(body)
-        pos += 12 + length
-    raw = zlib.decompress(b"".join(idat))
-    stride = w * bpp
-    rows = max(1, int(h * band))
-    prev = bytearray(stride)
-    total, count = 0.0, 0
-    for y in range(rows):
-        ftype = raw[y * (stride + 1)]
-        line = bytearray(raw[y * (stride + 1) + 1 : (y + 1) * (stride + 1)])
-        for i in range(stride):
-            a = line[i - bpp] if i >= bpp else 0
-            b = prev[i]
-            c = prev[i - bpp] if i >= bpp else 0
-            if ftype == 1:
-                line[i] = (line[i] + a) & 255
-            elif ftype == 2:
-                line[i] = (line[i] + b) & 255
-            elif ftype == 3:
-                line[i] = (line[i] + (a + b) // 2) & 255
-            elif ftype == 4:
-                p = a + b - c
-                pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
-                line[i] = (
-                    line[i] + (a if pa <= pb and pa <= pc else b if pb <= pc else c)
-                ) & 255
-        for x in range(0, stride, bpp * 4):  # 4픽셀마다 표본
-            total += 0.2126 * line[x] + 0.7152 * line[x + 1] + 0.0722 * line[x + 2]
-            count += 1
-        prev = line
-    return total / count
 
 
 def _aim(src: unreal.Vector, dst: unreal.Vector) -> unreal.Rotator:
@@ -181,10 +129,7 @@ class ShotRunner:
             unreal.UnrealEditorSubsystem
         ).get_editor_world()
         # 시작 전 확장성 값(끝나면 되돌려 Saved/Config 사용자 설정을 바꾸지 않음)
-        self.sg_saved = {
-            cv: unreal.SystemLibrary.get_console_variable_int_value(cv)
-            for cv in SG_CVARS
-        }
+        self.sg_saved = read_cvars(SG_CVARS)
         lis = [a for a in uc.all_actors() if type(a) is unreal.LevelInstance]
         if len(lis) != 1:
             raise RuntimeError(f"LI 액터 수 {len(lis)}")
@@ -229,12 +174,8 @@ class ShotRunner:
         self.settle_since_change = 0
 
     def _restore_scalability(self) -> dict:
-        for cv, v in self.sg_saved.items():
-            unreal.SystemLibrary.execute_console_command(self.world, f"{cv} {v}")
-        got = {
-            cv: unreal.SystemLibrary.get_console_variable_int_value(cv)
-            for cv in SG_CVARS
-        }
+        restore_cvars(self.world, self.sg_saved)
+        got = read_cvars(SG_CVARS)
         return {"saved": self.sg_saved, "after": got, "restored": got == self.sg_saved}
 
     def _collect_li_actors(self) -> bool:
@@ -345,7 +286,7 @@ class ShotRunner:
             "bytes": os.path.getsize(path) if ok else 0,
         }
         if ok and it["interior"]:
-            luma = png_band_luma(path, CEILING_BAND)
+            luma = shot_image.band_luma(path, CEILING_BAND)
             shot["ceiling_luma"] = round(luma, 1)
             # 낮은 단계는 Lumen GI 가 꺼져 천장이 어두운 게 정상이라 기준은 기본 단계에서만 적용
             if it["sg"] == self.base_level and luma < CEILING_MIN_LUMA:
@@ -383,16 +324,271 @@ class ShotRunner:
                 uc.quit_editor()
 
 
+GHOST_MOVE_M = 1.5  # 진단: 시점 쪽으로 옮기는 거리
+GHOST_MOVE_TICKS = 45  # 그 거리를 나눠 옮기는 틱 수(매 틱 뷰포트 카메라 이동)
+GHOST_SETTLE_FRAMES = 600  # 이동 전·멈춘 뒤 정지 프레임
+GHOST_NOISE_FRAMES = 60  # 노이즈 바닥: 정지 사진 두 장 사이 프레임
+GHOST_REALTIME_FRAMES = 300  # 실시간 확인: 천장 숨긴 직후와 이만큼 뒤 사진 비교
+GHOST_REALTIME_MIN = (
+    1.0  # 0~255, 이보다 작으면 프레임 사이 렌더 누적 없음으로 판정(가정)
+)
+GHOST_VARIANTS = {
+    "current": {},
+    "lumen_temporal_off": {"r.Lumen.ScreenProbeGather.Temporal": 0},
+    "fxaa": {"r.AntiAliasingMethod": 1},
+}
+
+
+def ghost_variants() -> list[str]:
+    """SPACE_GHOST_VARIANTS('current,fxaa', 기본 전부) → 비교 판 이름 목록"""
+    text = os.environ.get("SPACE_GHOST_VARIANTS", "").strip()
+    names = [v.strip() for v in text.split(",") if v.strip()] or list(GHOST_VARIANTS)
+    unknown = sorted(set(names) - set(GHOST_VARIANTS))
+    if unknown:
+        raise ValueError(
+            f"SPACE_GHOST_VARIANTS 읽기 실패: 모르는 판 {unknown}(허용 {list(GHOST_VARIANTS)})"
+        )
+    return names
+
+
+def read_cvars(names) -> dict:
+    """콘솔 변수 정수 값"""
+    return {cv: unreal.SystemLibrary.get_console_variable_int_value(cv) for cv in names}
+
+
+def restore_cvars(world, saved: dict) -> None:
+    for cv, v in saved.items():
+        unreal.SystemLibrary.execute_console_command(world, f"{cv} {v}")
+
+
+class GhostRunner:
+    """카메라 이동 잔상 진단(SPACE_CAPTURE_MODE=ghost, 결과 ghost.json 의 ghost_test).
+
+    - 첫 실내 시점에서 뷰포트 카메라를 매 틱 옮기다 멈춘 직후 한 장, 정지 GHOST_SETTLE_FRAMES 뒤 한 장 → 평균 절대 차이(diff)
+    - 노이즈 바닥(noise): 정지 사진 두 장(GHOST_NOISE_FRAMES 간격)의 차이
+    - 먼저 실시간 확인: 천장을 숨긴 직후와 GHOST_REALTIME_FRAMES 뒤 사진이 같으면 프레임 사이 누적이 없어 재현 불가로 끝냄
+    - 비교 판의 콘솔 변수는 그 판 동안만 바꾸고 되돌림(프로젝트 설정 불변), 확장성도 시작 전 값으로 복원
+    """
+
+    def __init__(self):
+        self.result = {"ok": False, "ghost_test": {}}
+        self.model = uc.load_model()
+        self.paths = uc.SpacePaths(self.model)
+        self.out_dir = uc.build_dir() / "shots" / "ghost"
+        self.out_dir.mkdir(parents=True, exist_ok=True)
+        for old in self.out_dir.glob("*.png"):
+            old.unlink()
+        self.variants = ghost_variants()
+        self.start = time.monotonic()
+        self.handle = None
+        self.world = None
+        self.li = None
+        self.ues = None
+        self.actors = {}
+        self.steps = None
+        self.wait_frames = 0
+        self.task = None
+        self.pose_a = self.pose_b = None
+        self.sg_saved = {}
+        self.cvar_saved = {}
+        self.busy = False
+
+    def setup(self) -> None:
+        uc.open_level(self.paths.map_path)
+        self.ues = unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem)
+        self.world = self.ues.get_editor_world()
+        self.sg_saved = read_cvars(SG_CVARS)
+        lis = [a for a in uc.all_actors() if type(a) is unreal.LevelInstance]
+        if len(lis) != 1:
+            raise RuntimeError(f"LI 액터 수 {len(lis)}")
+        self.li = lis[0]
+        views = [c for c in self.model.captures if c.kind == "view" and not c.open]
+        if not views:
+            raise RuntimeError("잔상 진단 실패: 실내 시점(view, open 아님) 없음")
+        c = views[0]
+        eye, at = unreal.Vector(*uc.to_ue(*c.eye)), unreal.Vector(*uc.to_ue(*c.at))
+        rot = _aim(eye, at)
+        dx, dy = at.x - eye.x, at.y - eye.y
+        n = math.hypot(dx, dy) or 1.0
+        move = GHOST_MOVE_M * 100.0
+        self.pose_a = ((eye.x, eye.y, eye.z), rot)
+        self.pose_b = ((eye.x + dx / n * move, eye.y + dy / n * move, eye.z), rot)
+        self.result["ghost_test"].update(
+            view=c.name,
+            move_m=GHOST_MOVE_M,
+            move_ticks=GHOST_MOVE_TICKS,
+            settle_frames=GHOST_SETTLE_FRAMES,
+            metric="두 장 RGB 평균 절대 차이(0~255, 4픽셀 표본)",
+        )
+        self.steps = self._script()
+
+    def _set_view(self, xyz, rot) -> None:
+        self.ues.set_level_viewport_camera_info(unreal.Vector(*xyz), rot)
+
+    def _shot(self, name: str):
+        """현재 뷰포트를 지연 없이 촬영(카메라 액터를 주지 않아 뷰포트 히스토리 유지)"""
+        path = str(self.out_dir / f"{name}.png")
+        if os.path.exists(path):
+            os.remove(path)
+        task = unreal.AutomationLibrary.take_high_res_screenshot(
+            RES[0], RES[1], path, delay=0.0
+        )
+        if task is None or not task.is_valid_task():
+            raise RuntimeError(f"스크린샷 작업 생성 실패: {name}")
+        yield task
+        if not (os.path.isfile(path) and os.path.getsize(path) > 0):
+            raise RuntimeError(f"스크린샷 파일 없음: {path}")
+        return path
+
+    def _set_ceilings(self, visible: bool) -> None:
+        for p in self.model.placements:
+            if p.kind == "ceiling":
+                self.actors[p.label].static_mesh_component.set_visibility(visible)
+
+    def _script(self):
+        gt = self.result["ghost_test"]
+        unreal.SystemLibrary.execute_console_command(
+            self.world, f"scalability {DEFAULT_SCALABILITY}"
+        )
+        self._set_view(*self.pose_a)
+        yield GHOST_SETTLE_FRAMES
+        # 실시간 확인(양성 대조): 큰 조명 변화 뒤 프레임이 쌓여 사진이 달라지는지
+        self._set_ceilings(False)
+        r0 = yield from self._shot("realtime_0")
+        yield GHOST_REALTIME_FRAMES
+        r1 = yield from self._shot("realtime_1")
+        self._set_ceilings(True)
+        rt = shot_image.mean_abs_diff(r0, r1)
+        gt["realtime"] = {
+            "diff": round(rt, 2),
+            "min": GHOST_REALTIME_MIN,
+            "ok": rt >= GHOST_REALTIME_MIN,
+        }
+        if rt < GHOST_REALTIME_MIN:
+            gt["reproducible"] = False
+            gt["why"] = (
+                "프레임 사이 렌더 누적 없음(뷰포트 실시간 아님 또는 히스토리 초기화): "
+                "무인 촬영으로 재현 불가"
+            )
+            return
+        gt["reproducible"] = True
+        table = gt.setdefault("variants", {})
+        (ax, ay, az), rot = self.pose_a
+        (bx, by, bz), _ = self.pose_b
+        for name in self.variants:
+            cvars = GHOST_VARIANTS[name]
+            before = read_cvars(cvars)
+            for cv, v in before.items():
+                self.cvar_saved.setdefault(cv, v)
+            for cv, v in cvars.items():
+                unreal.SystemLibrary.execute_console_command(self.world, f"{cv} {v}")
+            after = read_cvars(cvars)
+            self._set_view(*self.pose_a)
+            yield GHOST_SETTLE_FRAMES
+            for i in range(1, GHOST_MOVE_TICKS + 1):
+                t = i / GHOST_MOVE_TICKS
+                xyz = (ax + (bx - ax) * t, ay + (by - ay) * t, az + (bz - az) * t)
+                self._set_view(xyz, rot)
+                yield 1
+            moving = yield from self._shot(f"{name}_moving")
+            yield GHOST_SETTLE_FRAMES
+            still = yield from self._shot(f"{name}_still")
+            yield GHOST_NOISE_FRAMES
+            still2 = yield from self._shot(f"{name}_still2")
+            restore_cvars(self.world, before)
+            table[name] = {
+                "cvars": {
+                    cv: {"before": before[cv], "want": v, "after": after[cv]}
+                    for cv, v in cvars.items()
+                },
+                "applied": all(after[cv] == v for cv, v in cvars.items()),
+                "diff": round(shot_image.mean_abs_diff(moving, still), 2),
+                "noise": round(shot_image.mean_abs_diff(still, still2), 2),
+            }
+
+    def tick(self, _dt: float) -> None:
+        if self.busy:
+            return
+        self.busy = True
+        try:
+            self._tick()
+        finally:
+            self.busy = False
+
+    def _tick(self) -> None:
+        try:
+            if time.monotonic() - self.start > SHOT_TIMEOUT_S:
+                raise TimeoutError(f"잔상 진단 {SHOT_TIMEOUT_S:.0f}s 초과")
+            if not self.actors:
+                if not self.li.is_loaded():
+                    return
+                by_label = {
+                    a.get_actor_label(): a for a in uc.space_actors(self.paths.space_id)
+                }
+                if len(by_label) < len(self.model.placements):
+                    return
+                self.actors = by_label
+                unreal.AutomationLibrary.finish_loading_before_screenshot()
+                return
+            if self.wait_frames > 0:
+                self.wait_frames -= 1
+                return
+            if self.task is not None and not self.task.is_task_done():
+                return
+            self.task = None
+            step = next(self.steps)
+            if isinstance(step, int):
+                self.wait_frames = step
+            else:
+                self.task = step
+        except StopIteration:
+            self.result["ok"] = True
+            self._end()
+        except Exception:  # noqa: BLE001 — 에디터 안 최상위: 어떤 실패든 결과 JSON 에 남기고 종료
+            self.result["error"] = traceback.format_exc()
+            self._end()
+
+    def _end(self) -> None:
+        if self.handle is not None:
+            unreal.unregister_slate_post_tick_callback(self.handle)
+            self.handle = None
+        self.result["seconds"] = round(time.monotonic() - self.start, 1)
+        try:
+            if self.world is not None:
+                restore_cvars(self.world, self.cvar_saved)
+                if self.sg_saved:
+                    restore_cvars(self.world, self.sg_saved)
+                    got = read_cvars(SG_CVARS)
+                    self.result["scalability_restored"] = got == self.sg_saved
+                    if got != self.sg_saved:
+                        self.result["ok"] = False
+        finally:
+            try:
+                uc.write_result("ghost", self.result)
+            finally:
+                unreal.EditorPythonScripting.set_keep_python_script_alive(False)
+                uc.quit_editor()
+
+
+MODES = {"shots": (ShotRunner, "capture"), "ghost": (GhostRunner, "ghost")}
+
+
 _runner = None
+_mode = os.environ.get("SPACE_CAPTURE_MODE", "shots")
+_cls, _result_name = MODES.get(_mode, (None, "capture"))
 try:
+    if _cls is None:
+        raise ValueError(
+            f"SPACE_CAPTURE_MODE 읽기 실패: {_mode!r}(허용 {sorted(MODES)})"
+        )
     # -ExecutePythonScript 는 스크립트가 끝나면 바로 에디터를 닫으므로 틱 콜백 동안 살려 둠
     unreal.EditorPythonScripting.set_keep_python_script_alive(True)
-    _runner = ShotRunner()
+    _runner = _cls()
     _runner.setup()
     _runner.handle = unreal.register_slate_post_tick_callback(_runner.tick)
 except Exception:  # noqa: BLE001 — 에디터 안 최상위: 어떤 실패든 결과 JSON 에 남기고 종료
     if _runner is None:
-        uc.write_result("capture", {"ok": False, "error": traceback.format_exc()})
+        uc.write_result(_result_name, {"ok": False, "error": traceback.format_exc()})
         unreal.EditorPythonScripting.set_keep_python_script_alive(False)
         uc.quit_editor()
     else:
