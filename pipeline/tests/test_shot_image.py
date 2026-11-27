@@ -105,3 +105,24 @@ def test_rejects_non_png(tmp_path):
     p.write_bytes(b"not a png")
     with pytest.raises(ValueError, match="머리 아님"):
         shot_image.decode_png(p)
+
+
+def test_toggle_pairs_nested_hide_only():
+    views = [
+        ("top", ("top",), ("ceiling",)),
+        ("top_bare", ("top",), ("ceiling", "ceiling_devices")),
+        ("top_closed", ("top",), ()),
+        ("R02", ("view", 1), ()),
+    ]
+    got = sorted(shot_image.toggle_pairs(views))
+    assert got == [
+        ("top", "top_closed", ("ceiling",)),
+        ("top_bare", "top", ("ceiling_devices",)),
+        ("top_bare", "top_closed", ("ceiling", "ceiling_devices")),
+    ]
+
+
+def test_toggle_min():
+    assert shot_image.toggle_min(("ceiling",), 1.0) == shot_image.TOGGLE_CEILING_MIN
+    assert shot_image.toggle_min(("ceiling_devices",), 0.4) == pytest.approx(1.2)
+    assert shot_image.toggle_min(("ceiling_devices",), 0.0) == shot_image.TOGGLE_FLOOR

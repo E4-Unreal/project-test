@@ -102,8 +102,20 @@ def summarize(step: str, result: dict | None) -> dict:
     if step == "capture":
         out["ceiling_luma"] = result.get("ceiling_luma", {})
         out["scalability_restored"] = result.get("scalability", {}).get("restored")
+        out["toggle_checks"] = result.get("toggle_checks", {})
+        out["toggle_noise"] = result.get("toggle_noise")
         out["shots"] = {
-            k: {kk: v[kk] for kk in ("ok", "ceiling_luma", "why") if kk in v}
+            k: {
+                kk: v[kk]
+                for kk in (
+                    "ok",
+                    "ceiling_luma",
+                    "why",
+                    "hidden_groups",
+                    "hidden_actors",
+                )
+                if kk in v
+            }
             for k, v in result.get("shots", {}).items()
         }
     return out

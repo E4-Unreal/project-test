@@ -44,6 +44,10 @@ spaces/<id>/
      해 10000 lux·실내 EV100 9.5, 방마다 자동 시점 + 위 시점 + 열림 미리보기.
    - 두 방 사이 벽(칸막이)의 문·창은 `opening_rooms` 로 소속을 정한다. 빠지면 생성이 오류로 멈춘다.
    - 사진에서 추정한 값(조명 크기·밝기 등)은 `assumed` 에 적는다.
+   - 촬영 시점 `captures[]`: `name`, `kind`(`view`|`top`), `eye`·`at`(view, 원본 좌표 m), `fov`, `ev100`, `open`(문·창 연 자세),
+     `hide`(그 시점에서 숨길 토글 그룹 목록: `ceiling`, `ceiling_devices`, 모르는 그룹은 오류). 위 시점은 보통
+     `hide: [ceiling]`(천장만 숨기고 장치는 보임)이고, 같은 위치에서 `hide` 만 다른 시점을 두면 토글 검사가 그 사진 쌍을 비교한다
+     (예: dt-space 의 `top`·`top_bare`·`top_closed`).
 4. **검사 기준(`expect.yaml`)**
    - 실측·사진·평면도에서 **독립적으로** 손으로 옮긴 값만 쓴다. 모듈 계산 결과를 복사하지 않는다.
    - 벽·개구부 범위, 개구부 소속 방, 피벗, 문 열림 방위(`open_side`), 창 열림 방위(`window_out_side`), 액터 경계,

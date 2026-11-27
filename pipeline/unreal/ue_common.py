@@ -23,6 +23,7 @@ for _p in (PIPELINE_DIR, PIPELINE_DIR / ".pylib"):
 import yaml
 from spacekit import parts as P  # noqa: F401 — ue_* 스크립트가 uc.P 로 씀
 from spacekit.coords import to_ue  # noqa: F401 — ue_* 스크립트가 uc.to_ue 로 씀
+from spacekit.groups import GROUPS  # noqa: F401 — ue_* 스크립트가 uc.GROUPS 로 씀
 from spacekit.model import build_model
 
 SPACES_ROOT = "/Game/Spaces"
@@ -150,6 +151,48 @@ def space_actors(space_id: str) -> list:
     """그 공간 태그가 붙은 액터(Level Instance 안 포함)"""
     want = f"{SPACE_TAG}{space_id}"
     return [a for a in world_actors() if any(str(t) == want for t in a.tags)]
+
+
+def toggle_components(actor) -> list:
+    """토글 대상 컴포넌트: 액터 자신의 메시·조명(에디터 전용 아이콘 Billboard 등 제외)"""
+    out = []
+    for cls in (unreal.MeshComponent, unreal.LightComponentBase):
+        out += [c for c in actor.get_components_by_class(cls) if c.get_owner() == actor]
+    return out
+
+
+def group_actors(space_id: str | None, group: str) -> list:
+    """토글 그룹 태그가 붙은 액터(Level Instance 안 포함). space_id 가 None 이면 열린 월드의 모든 공간"""
+    want = f"{GROUP_TAG}{group}"
+    space = None if space_id is None else f"{SPACE_TAG}{space_id}"
+    out = []
+    for a in world_actors():
+        tags = {str(t) for t in a.tags}
+        if want in tags and (space is None or space in tags):
+            out.append(a)
+    return out
+
+
+def set_group_visible(
+    space_id: str | None, group: str, visible: bool, components: bool = True
+) -> int:
+    """토글 그룹 켜기·끄기(저장하지 않음). 바뀐 액터 수.
+
+    - 에디터 임시 숨김(저장 안 되는 에디터 전용 상태)은 늘 바꿈
+    - components=True 면 액터 자신의 씬 컴포넌트 visibility 도(촬영·조명 끄기). 붙은 유리 액터는 자기 태그로 따로 처리
+    - 레벨 파일에 남는 컴포넌트 visibility 는 저장 전 되돌려야 하므로 에디터 도구는 components=False
+    """
+    changed = 0
+    for a in group_actors(space_id, group):
+        diff = a.is_temporarily_hidden_in_editor() == visible
+        a.set_is_temporarily_hidden_in_editor(not visible)
+        if components:
+            for comp in toggle_components(a):
+                if comp.is_visible() != visible:
+                    diff = True
+                    comp.set_visibility(visible, False)
+        changed += int(diff)
+    return changed
 
 
 def has_space_tag(actor) -> bool:

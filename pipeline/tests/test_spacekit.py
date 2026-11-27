@@ -381,7 +381,9 @@ def test_ceiling_is_closed_box(case):
         for b in part.boxes:
             assert (b.x1 - b.x0) * (b.y1 - b.y0) * (b.z1 - b.z0) > 0, part.name
         bounds = part.bounds()
-        assert (bounds[2], bounds[5]) == pytest.approx((0.0, parts.CEILING_THICKNESS)), part.name
+        assert (bounds[2], bounds[5]) == pytest.approx(
+            (0.0, parts.CEILING_THICKNESS)
+        ), part.name
     assert not hasattr(parts.Box, "plane_down")
 
 
@@ -422,3 +424,44 @@ def test_glass_inherits_body_groups():
     _, placements = _split_glass({part.name: part}, [p])
     g = [q for q in placements if q.label == "Dev_01_Glass"]
     assert len(g) == 1 and g[0].groups == ("ceiling_devices",)
+
+
+def test_scene_capture_hide():
+    cfg = scene.parse_scene(
+        "x-space",
+        {
+            "schema_version": 1,
+            "captures": [
+                {"name": "t", "kind": "top", "hide": ["ceiling", "ceiling_devices"]},
+                {"name": "c", "kind": "top"},
+            ],
+        },
+    )
+    assert [c.hide for c in cfg.captures] == [("ceiling", "ceiling_devices"), ()]
+
+
+@pytest.mark.parametrize("hide", [["roof"], "ceiling"])
+def test_scene_capture_hide_rejects(hide):
+    doc = {
+        "schema_version": 1,
+        "captures": [{"name": "t", "kind": "top", "hide": hide}],
+    }
+    with pytest.raises((ValueError, TypeError), match="hide"):
+        scene.parse_scene("x-space", doc)
+
+
+def test_auto_top_hides_ceiling_only(tmp_path):
+    model = build_model(_copy_space(tmp_path, scene_edit=lambda s: s.pop("captures")))
+    tops = [c for c in model.captures if c.kind == "top"]
+    assert [c.hide for c in tops] == [("ceiling",)]
+
+
+def test_dt_space_top_views(case):
+    model, _ = case
+    hides = {c.name: c.hide for c in model.captures if c.kind == "top"}
+    if model.config.space_id == "dt-space":
+        assert hides == {
+            "top": ("ceiling",),
+            "top_bare": ("ceiling", "ceiling_devices"),
+            "top_closed": (),
+        }

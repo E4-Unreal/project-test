@@ -1,7 +1,7 @@
 """공간 레벨 검사(에디터 Python).
 
 1단계(LI 레벨을 직접 열고 동기): 배치 목록과 액터 1:1(라벨·메시·위치 1 mm·yaw·폴더·scale 1), 메시 경계·Nanite·충돌,
-   그룹 태그(Space.Group:) 1:1, 조명 Movable, 공용 마스터 재질 Nanite 사용 플래그, expect.yaml 의 독립 기준(액터 경계, 피벗, 옆열림 펼침 방위, 트레이스)
+   그룹 태그(Space.Group:) 1:1·그룹 액터 저장 visibility 참, 조명 Movable, 공용 마스터 재질 Nanite 사용 플래그, expect.yaml 의 독립 기준(액터 경계, 피벗, 옆열림 펼침 방위, 트레이스)
 2단계(메인 맵, 틱 대기): LI 액터 1개·world_asset·로드됨·LI 안 공간 액터 수 = 배치 수, 해·하늘광 Movable
 - 이 공간의 새 맵(/Game/Spaces/<AssetName>)만 열고 Space:<id> 태그로 세므로 다른 콘텐츠의 액터는 섞이지 않음
 - 결과: SPACE_BUILD_DIR/results/check.json. ok 는 failures 가 비었을 때만 true
@@ -115,6 +115,13 @@ def check_actors(model, paths, failures: list) -> dict:
             failures.append(
                 f"{lbl} 그룹 태그 {uc.actor_groups(a)} ≠ {sorted(p.groups)}"
             )
+        if p.groups:
+            # 저장된 LI 레벨에 숨긴 상태가 남지 않았는지(토글은 저장하지 않아야 함)
+            hidden = [
+                c.get_name() for c in uc.toggle_components(a) if not c.is_visible()
+            ]
+            if hidden:
+                failures.append(f"{lbl} 저장된 컴포넌트 숨김 {hidden}")
         if str(a.get_folder_path()) != p.folder:
             failures.append(f"{lbl} 폴더 {a.get_folder_path()} ≠ {p.folder}")
         if p.kind == "rect_light":

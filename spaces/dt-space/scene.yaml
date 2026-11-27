@@ -11,5 +11,7 @@ environment: {sun_lux: 10000, indoor_ev100: 9.5}  # 가정: 흐린 낮, 실내 �
 captures:
   - {name: R02_interior, eye: [9.2, 0.4, 1.7], at: [0.6, 6.8, 0.9], fov: 90}
   - {name: R01_interior, eye: [9.2, 9.8, 1.7], at: [0.6, 7.2, 0.9], fov: 90}
-  - {name: top, kind: top, ev100: 11.5}
+  - {name: top, kind: top, ev100: 11.5, hide: [ceiling]}                          # 천장만 숨김(장치 보임)
+  - {name: top_bare, kind: top, ev100: 11.5, hide: [ceiling, ceiling_devices]}    # 천장·장치 숨김
+  - {name: top_closed, kind: top, ev100: 11.5}                                    # 숨김 없음: 위에서 천장이 막혀 보이는지
   - {name: open_preview, eye: [5.2, 2.3, 1.7], at: [0.6, 6.0, 1.1], fov: 80, open: true}

@@ -2,7 +2,11 @@
 
 - 맵 열기 → LI 로드·셰이더 대기 → 예열 프레임 → 시점별 고해상도 스크린샷 → 파일·천장 밝기 확인 → 종료
 - 실내 시점(view, 열림 아님)은 SPACE_CAPTURE_SCALABILITY(기본 3, 예: 0,1,2,3,4) 단계마다 <시점>_sg<n>.png, 끝나면 확장성 원래 값 복원
-- kind=top 시점은 천장을 숨기고 위에서 내려다봄(북쪽이 화면 위). open=true 시점은 저장 없이 문짝·창짝을 연 자세
+- kind=top 시점은 위에서 내려다봄(북쪽이 화면 위). open=true 시점은 저장 없이 문짝·창짝을 연 자세
+- 시점마다 hide 의 토글 그룹만 숨김(uc.set_group_visible, 저장 없음). 그룹 상태가 바뀌면 Lumen 다시 수렴할 때까지 대기,
+  끝나면 모든 그룹을 다시 켬
+- 토글 검사: 같은 시점에서 숨김만 포함 관계로 다른 사진 쌍(예: top_closed·top)의 평균 절대 차이가 기준 이상
+  (천장 차이는 10/255, 그 밖은 같은 설정 두 장 차이의 3배, shot_image.toggle_min)
 - 천장 밝기: 실내 시점 사진 위쪽 띠의 평균 휘도(0~255). 기본 단계(3)에서 임계값 미만이면 실패, 다른 단계는 기록만
 - 결과: SPACE_BUILD_DIR/results/capture.json, PNG 는 SPACE_BUILD_DIR/shots/. 틱 단계 전체 시간 제한
 """
@@ -42,7 +46,7 @@ def _aim(src: unreal.Vector, dst: unreal.Vector) -> unreal.Rotator:
 
 
 def plan_views(model) -> list:
-    """모델 촬영 시점 → (이름, 위치, 회전, FOV, EV100, 천장 숨김, 열림, 천장 밝기 검사)"""
+    """모델 촬영 시점 → (이름, 위치, 회전, FOV, EV100, 숨길 그룹, 열림, 천장 밝기 검사, 시점 키)"""
     out = []
     xs = [r.x0 for r in model.rooms.values()] + [r.x1 for r in model.rooms.values()]
     ys = [r.y0 for r in model.rooms.values()] + [r.y1 for r in model.rooms.values()]
@@ -51,11 +55,23 @@ def plan_views(model) -> list:
             cx, cy = (min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2
             eye = unreal.Vector(*uc.to_ue(cx, cy, TOP_HEIGHT_M))
             rot = unreal.Rotator(roll=0.0, pitch=-90.0, yaw=-90.0)  # 북쪽이 화면 위
-            out.append((c.name, eye, rot, TOP_FOV, c.ev100, True, False, False))
+            key = ("top", c.ev100)
+            out.append((c.name, eye, rot, TOP_FOV, c.ev100, c.hide, False, False, key))
             continue
         eye, at = unreal.Vector(*uc.to_ue(*c.eye)), unreal.Vector(*uc.to_ue(*c.at))
+        key = ("view", c.eye, c.at, c.fov, c.ev100, c.open)
         out.append(
-            (c.name, eye, _aim(eye, at), c.fov, c.ev100, False, c.open, not c.open)
+            (
+                c.name,
+                eye,
+                _aim(eye, at),
+                c.fov,
+                c.ev100,
+                c.hide,
+                c.open,
+                not c.open,
+                key,
+            )
         )
     return out
 
@@ -115,7 +131,8 @@ class ShotRunner:
         self.li = None
         self.world = None
         self.actors = {}
-        self.ceilings = []
+        self.hidden_now = None
+        self.pairs = []
         self.sg_now = None
         self.sg_saved = {}
         self.settle_since_change = 0
@@ -135,7 +152,8 @@ class ShotRunner:
             raise RuntimeError(f"LI 액터 수 {len(lis)}")
         self.li = lis[0]
         eas = unreal.get_editor_subsystem(unreal.EditorActorSubsystem)
-        for name, loc, rot, fov, ev, hide_ceiling, open_pose, interior in plan_views(
+        singles = []
+        for name, loc, rot, fov, ev, hide, open_pose, interior, key in plan_views(
             self.model
         ):
             cam = eas.spawn_actor_from_class(unreal.CameraActor, loc, rot)
@@ -157,18 +175,36 @@ class ShotRunner:
                         "name": f"{name}_sg{sg}" if interior else name,
                         "view": name,
                         "cam": cam,
-                        "hide_ceiling": hide_ceiling,
+                        "hide": tuple(hide),
                         "open": open_pose,
                         "interior": interior,
                         "sg": sg,
+                        "repeat": False,
                     }
                 )
-        # 같은 단계끼리 모아 확장성 전환 횟수를 줄임(기본 단계 먼저)
-        self.queue.sort(key=lambda it: (it["sg"] != self.base_level, it["sg"]))
+            if not interior:
+                singles.append((name, key, tuple(hide)))
+        self.pairs = shot_image.toggle_pairs(singles)
+        if self.pairs:
+            # 노이즈 바닥: 첫 쌍의 덜 숨긴 시점을 같은 설정으로 한 장 더
+            base = next(it for it in self.queue if it["name"] == self.pairs[0][1])
+            repeat = dict(base)
+            repeat.update(name=base["name"] + "_repeat", repeat=True)
+            self.queue.append(repeat)
+        # 같은 단계·같은 숨김끼리 모아 확장성·그룹 전환 횟수를 줄임(기본 단계, 숨김 없음 먼저)
+        self.queue.sort(
+            key=lambda it: (
+                it["sg"] != self.base_level,
+                it["sg"],
+                len(it["hide"]),
+                it["hide"],
+                it["repeat"],
+            )
+        )
         self.planned = len(self.queue)
 
     def _set_scalability(self, level: int) -> None:
-        # 무인 실행은 확장성 Low(GlobalIlluminationQuality 0 → Lumen GI 꺼짐, 아래 향한 천장이 검게 나옴)
+        # 무인 실행은 확장성 Low(GlobalIlluminationQuality 0 → Lumen GI 꺼짐, 천장이 검게 나옴)
         unreal.SystemLibrary.execute_console_command(self.world, f"scalability {level}")
         self.sg_now = level
         self.settle_since_change = 0
@@ -187,9 +223,6 @@ class ShotRunner:
         if len(by_label) < len(self.model.placements):
             return False
         self.actors = by_label
-        self.ceilings = [
-            by_label[p.label] for p in self.model.placements if p.kind == "ceiling"
-        ]
         unreal.AutomationLibrary.finish_loading_before_screenshot()
         return True
 
@@ -226,11 +259,19 @@ class ShotRunner:
                         WARMUP_FRAMES - SG_SETTLE_FRAMES
                     )  # 단계 바꾼 뒤 Lumen 다시 수렴
                     return
+                if self.queue[0]["hide"] != self.hidden_now:
+                    self._apply_hide(self.queue[0]["hide"])
+                    self.frames = (
+                        WARMUP_FRAMES - SG_SETTLE_FRAMES
+                    )  # 조명 상태가 크게 바뀜
+                    return
                 self._start_next()
                 return
+            checks = self._toggle_checks()
             shots = self.result["shots"].values()
             self.result["ok"] = (
                 all(s.get("ok") for s in shots)
+                and all(c["ok"] for c in checks.values())
                 and len(self.result["shots"]) == self.planned
                 and all(self.result.get("open_pose_applied", {}).values())
             )
@@ -250,10 +291,57 @@ class ShotRunner:
             applied[p.label] = a is not None and uc.apply_pose(a, p.open, sign)
         return applied
 
+    def _apply_hide(self, hide: tuple) -> dict:
+        """hide 의 그룹만 숨기고 나머지 그룹은 켬. 그룹별 바뀐 액터 수"""
+        changed = {
+            g: uc.set_group_visible(self.paths.space_id, g, g not in hide)
+            for g in uc.GROUPS
+        }
+        self.hidden_now = hide
+        self.result.setdefault("group_toggles", []).append(
+            {"hide": list(hide), "changed": changed}
+        )
+        return changed
+
+    def _toggle_checks(self) -> dict:
+        """숨김만 다른 사진 쌍의 평균 절대 차이 >= 기준"""
+        shots = self.result["shots"]
+        out = {}
+        if not self.pairs:
+            return out
+        less = self.pairs[0][1]
+        again = shots.get(less + "_repeat", {})
+        if not (again.get("ok") and shots.get(less, {}).get("ok")):
+            out["noise"] = {"ok": False, "why": "노이즈 바닥 사진 없음: " + less}
+            self.result["toggle_checks"] = out
+            return out
+        noise = shot_image.mean_abs_diff(shots[less]["path"], again["path"])
+        self.result["toggle_noise"] = {
+            "pair": [less, less + "_repeat"],
+            "diff": round(noise, 2),
+        }
+        for more, fewer, groups in self.pairs:
+            a, b = shots.get(more, {}), shots.get(fewer, {})
+            key = more + ">" + fewer
+            if not (a.get("ok") and b.get("ok")):
+                out[key] = {"ok": False, "why": "사진 없음"}
+                continue
+            diff = shot_image.mean_abs_diff(a["path"], b["path"])
+            need = shot_image.toggle_min(groups, noise)
+            out[key] = {
+                "groups": list(groups),
+                "diff": round(diff, 2),
+                "min": round(need, 2),
+                "ok": diff >= need,
+            }
+        self.result["toggle_checks"] = out
+        return out
+
     def _start_next(self) -> None:
         it = self.queue.pop(0)
-        for a in self.ceilings:
-            a.static_mesh_component.set_visibility(not it["hide_ceiling"])
+        it["hidden_actors"] = sum(
+            len(uc.group_actors(self.paths.space_id, g)) for g in it["hide"]
+        )
         if it["open"]:
             self.result["open_pose_applied"] = self._set_open_pose(True)
         path = str(self.out_dir / f"{it['name']}.png")
@@ -281,6 +369,8 @@ class ShotRunner:
             "ok": ok,
             "view": it["view"],
             "scalability": it["sg"],
+            "hidden_groups": list(it["hide"]),
+            "hidden_actors": it["hidden_actors"],
             "frames_after_scalability_change": it["settle_frames"],
             "seconds": round(time.monotonic() - it["t0"], 1),
             "bytes": os.path.getsize(path) if ok else 0,
@@ -308,6 +398,10 @@ class ShotRunner:
             self.handle = None
         self.result["frames_total_s"] = round(time.monotonic() - self.start, 1)
         try:
+            if self.hidden_now:
+                self._apply_hide(
+                    ()
+                )  # 저장하지 않지만 다음 코드가 숨긴 상태를 보지 않게 되돌림
             self.result["scalability"] = {
                 "levels": self.levels,
                 "base": self.base_level,
@@ -441,9 +535,7 @@ class GhostRunner:
         return path
 
     def _set_ceilings(self, visible: bool) -> None:
-        for p in self.model.placements:
-            if p.kind == "ceiling":
-                self.actors[p.label].static_mesh_component.set_visibility(visible)
+        uc.set_group_visible(self.paths.space_id, "ceiling", visible)
 
     def _script(self):
         gt = self.result["ghost_test"]

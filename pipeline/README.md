@@ -10,12 +10,15 @@
 | `spacekit/floorplan.py` | `floorplan.yaml` 읽기·검증, 벽(L 연장), 방 윤곽, 경계 벽, 개구부·소속 방 |
 | `spacekit/scene.py` | `scene.yaml` 읽기·검증, 빠진 값 기본값 |
 | `spacekit/parts.py` | 상자 조립 형상(벽·문·창·LED·바닥·천장·기둥), 메시 이름, 유리 분리(Nanite) |
+| `spacekit/groups.py` | 토글 그룹(천장·천장 장치)과 배치 종류 대응 |
 | `spacekit/open_pose.py` | 문 `swing`·창 `operation` → 열린 자세 |
 | `spacekit/model.py` | `build_model(space_dir) -> Model`(부품·배치·촬영 시점) |
 | `blender_build_parts.py` | 블렌더(bpy): 부품 → `build/<id>/parts.blend` + `fbx/*.fbx` |
 | `unreal/ue_build_level.py` | 에디터 Python: FBX 임포트, 공용 재질, LI 레벨·메인 맵 |
 | `unreal/ue_check_level.py` | 배치 1:1, 메시 경계·Nanite·충돌, 유리 부착, `expect.yaml` 독립 기준, 열림 방향, 트레이스, LI 로드, 기본 맵 |
-| `unreal/ue_capture.py` | 촬영(확장성 단계별 실내, 위 시점, 열림 미리보기) |
+| `unreal/ue_capture.py` | 촬영(확장성 단계별 실내, 위 시점 그룹 숨김·토글 검사, 열림 미리보기), 잔상 진단(`ghost`) |
+| `unreal/ue_toggle_group.py` | 열린 에디터에서 토글 그룹 켜기·끄기(저장 안 함) |
+| `unreal/shot_image.py` | 촬영 PNG 지표(띠 휘도, 두 장 평균 절대 차이), 토글 검사 쌍·기준 |
 | `run_space.py` | 단계 실행(창 없이), 결과 JSON 판정 |
 
 `spacekit` 은 PyYAML 만 쓰는 순수 패키지라 블렌더(3.13)·언리얼(3.11)·pytest 가 같은 코드를 읽는다.
@@ -26,6 +29,7 @@ PyYAML 은 `pipeline/.pylib`(gitignore)에 둔다.
 ```bash
 uv run --script pipeline/run_space.py <id> setup          # 처음 한 번: 블렌더 파이썬으로 pyyaml==6.0.3 을 .pylib 에 설치
 uv run --script pipeline/run_space.py <id> all            # parts → level → check → capture
+uv run --script pipeline/run_space.py <id> ghost [--ghost-variants current,fxaa]   # 카메라 이동 잔상 진단(all 에 없음)
 uv run --script pipeline/run_space.py <id> {parts|level|check|capture} \
   [--blender EXE] [--editor EXE] [--project .uproject] [--scalability 0,1,2,3,4] [--rebuild-shared] [--timeout s]
 uvx --with pyyaml==6.0.3 --with psutil pytest -q pipeline/tests   # 공간마다 expect.yaml 로 매개변수화
@@ -37,6 +41,8 @@ uvx --with pyyaml==6.0.3 --with psutil pytest -q pipeline/tests   # 공간마다
 - 판정은 결과 JSON(`build/<id>/results/<단계>.json`)의 `ok` 로 한다. 단계 시작 전에 그 파일을 지우고 실행 nonce
   (`SPACE_RUN_NONCE`)를 대조하므로 묵은 결과를 읽지 않는다. 에디터 종료 코드(139 등)는 쓰지 않는다.
 - 로그: `build/<id>/logs/<단계>.log`(표준 출력), `<단계>-editor.log`(에디터 로그 `-ABSLOG`).
+- 언리얼 단계는 에디터 로그를 읽어 재질 사용 플래그 경고(`MapCheck: Warning: … bUsedWithNanite 사용 플래그가 빠져`)가
+  1건이라도 있으면 실패로 본다. 그 밖의 `Warning:`·`Error:` 줄 수는 결과의 `editor_log` 에 남긴다.
 - stdout 예: `{"space":"dt-space","steps":{"parts":{"ok":true,"parts":43,"s":3.4},…},"ok":true}`
 - 증분 실행은 없다(매번 전체 재생성, 사용자 결정: 최적화는 나중).
 
@@ -49,9 +55,11 @@ uvx --with pyyaml==6.0.3 --with psutil pytest -q pipeline/tests   # 공간마다
 | `/Game/Spaces/Shared/Materials/` | `M_Space_Master`, `MI_Space_<재질 칸>`, `M_Space_Glass` | 일반 git |
 
 - `level` 단계는 `/Game/Spaces/<AssetName>` 를 통째로 다시 만든다. 공용 재질은 에셋 단위로 없을 때만 만들고,
-  `--rebuild-shared` 를 줄 때만 지우고 다시 만든다.
+  `--rebuild-shared` 를 줄 때만 지우고 다시 만든다. 예외로, 이미 있는 마스터에 Nanite 사용 플래그(`bUsedWithNanite`)가
+  디스크에 없으면 플래그만 켜고 저장한다(결과 `shared_materials.upgraded`). 에디터는 시작 맵을 읽을 때 플래그를 메모리에서만
+  켜고 경고를 내므로, 판단은 메모리 값이 아니라 디스크 `.uasset` 로 한다.
 - `AssetName` 은 `scene.yaml` 의 `asset_name`, 없으면 공간 id 의 PascalCase(`lab-room` → `LabRoom`).
-- 액터 태그: `Space:<id>`, `Space.Elem:<원본 ID>`, `Space.Kind:<종류>`.
+- 액터 태그: `Space:<id>`, `Space.Elem:<원본 ID>`, `Space.Kind:<종류>`, 토글 그룹이 있으면 `Space.Group:<그룹>`.
 - 재현성: `.blend`·FBX 는 바이트가 아니라 형상이 같게 다시 나온다. `results/parts.json` 에 블렌더·PyYAML 버전,
   입력 YAML sha256, 부품별 형상 해시(꼭짓점 0.1 mm + 면 + 재질 칸), FBX sha256 을 남긴다.
 
@@ -63,6 +71,25 @@ uvx --with pyyaml==6.0.3 --with psutil pytest -q pipeline/tests   # 공간마다
 - 문은 문틀 + 문짝 L·R(피벗=경첩 축), 창은 틀(고정 유리 포함) + 여닫는 칸마다 창짝. 문짝·창짝은 Movable, 상자 충돌.
 - 유리는 `<부품>_Glass` 메시(Nanite 아님)로 떼어 같은 피벗으로 본체 액터에 붙인다. 본체는 Nanite 를 켠다.
   상자 몇 개짜리 메시라 Nanite 의 성능 이득은 작을 것으로 보며, GPU 시간은 재지 않았다.
+- 천장은 실측 천장고(아래면)에서 위로 0.2 m(천장 속 공간 포함, 가정) 닫힌 상자다. 석고보드 한 장 두께(9.5 mm)는 Lumen
+  거리장에 잡히지 않아 빛이 샐 수 있어 쓰지 않는다. 막힌 천장은 위 시점에서 촬영할 때 그룹 토글로 숨긴다.
+- 조명(RectLight·해·하늘광)은 모두 Movable 이다. 이 프로젝트는 Lumen(`r.DynamicGlobalIlluminationMethod=1`)에 정적 조명을
+  끈 상태(`r.AllowStaticLighting=False`, UE 5.7 기본 프로젝트 값)라 굽는 조명이 없다. 예전 RectLight 아이콘의 빨간 X 는
+  기본 mobility(Stationary)인 RectLight 9개가 반경 900 cm 로 서로 겹쳐 Stationary 겹침 한도(4개)를 넘은 탓으로 본다(확인 못 함).
+  굽는 조명이 필요하면 Lumen 을 끄는 프로젝트 단위 결정이 먼저다.
+
+## 토글 그룹
+
+- 그룹: `ceiling`(천장), `ceiling_devices`(천장 부착 장치: LED·RectLight, 나중의 에어컨·센서). 종류 → 그룹은
+  `spacekit/groups.py` 의 `MOUNT_GROUPS` 한 곳이고, 붙은 유리는 본체 그룹을 물려받는다. 액터에 `Space.Group:<그룹>` 태그로 붙는다.
+- 아웃라이너 폴더(`Structure/Ceiling`, 방별 `Lighting`)는 그대로다. 그룹은 폴더와 별개인 태그다. 런타임 UI 가 나중에 이 태그로
+  "천장만 숨기고 장치는 보이기"를 할 수 있게 둔 데이터일 뿐이고, 런타임 코드는 없다.
+- 촬영: `scene.yaml` `captures[].hide` 의 그룹만 숨기고 찍은 뒤 되돌린다(저장 안 함). 자동 시점의 위 시점은 `hide: [ceiling]`.
+  같은 시점에서 숨김만 다른 사진 쌍은 평균 절대 차이가 기준 이상이어야 한다(천장 차이 10/255, 그 밖은 같은 설정 두 장 차이의 3배).
+- 열린 에디터: 출력 로그(Python)에서 `py "<저장소>/pipeline/unreal/ue_toggle_group.py" ceiling off`(다시 켜기는 `on`,
+  공간 하나만은 끝에 공간 id). 에디터 임시 숨김만 바꿔 맵을 저장해도 숨김이 남지 않고, 에디터를 끄지 않는다.
+- **데이터 레이어는 쓰지 않는다.** 데이터 레이어는 World Partition 맵에서만 동작해 메인 맵과 Level Instance 구성을 바꿔야
+  하고, Level Instance 안 액터별 데이터 레이어에도 알려진 문제가 있다.
 
 ## 알려진 제약
 
@@ -71,9 +98,11 @@ uvx --with pyyaml==6.0.3 --with psutil pytest -q pipeline/tests   # 공간마다
 - **두 방 사이 벽**의 개구부는 `scene.yaml` `opening_rooms` 가 없으면 오류다.
 - **Packed Level Actor** 는 만들지 않는다. 메시를 묶는 함수(`FPackedLevelActorUtils`)가 에디터 Python 에 노출되지 않는다.
   필요하면 에디터 UI 의 Packed Level Actor 생성 메뉴로 만든다(이 흐름에서 확인하지 않음).
-- **무인 실행 확장성 Low**: `-unattended` 는 확장성이 Low 로 잡혀 Lumen GI 가 꺼진다(아래 향한 천장이 검게 나옴).
+- **무인 실행 확장성 Low**: `-unattended` 는 확장성이 Low 로 잡혀 Lumen GI 가 꺼진다(천장이 간접광 없이 검게 나옴).
   촬영은 `--scalability` 단계(기본 3)로 바꿔 찍고 끝나면 `sg.*` 값을 시작 전 값으로 되돌린다. 천장 밝기 기준(띠 평균
   휘도 60/255)은 기본 단계에만 적용한다.
 - **새 메시의 충돌은 첫 틱 뒤에 생긴다**: 방금 임포트한 메시는 비동기 빌드가 끝나는 틱 전까지 물리 상태가 없어
   트레이스가 빗나간다. 검사는 레벨을 연 뒤 틱을 기다려서 한다(같은 경로에 옛 캐시가 있으면 동기 검사도 우연히 맞는다).
 - 창호 치수(틀 단면, 문짝 비전 유리 위치 등)는 `parts.py` 의 가정 상수다. 창호 타입 `spec.yaml` 로 옮기는 것은 다음 계획.
+- **카메라 이동 잔상은 무인 촬영으로 재현하지 못했다**: `ghost` 진단(뷰포트 카메라를 매 틱 옮기다 멈춘 직후와 정지 뒤 사진
+  차이)은 노이즈 바닥과 거의 같다. 에디터 뷰포트에서 직접 확인해야 한다.

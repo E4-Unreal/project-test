@@ -107,3 +107,30 @@ def mean_abs_diff(a: str | Path, b: str | Path, step: int = 4) -> float:
             )
             count += 3
     return total / count
+
+
+TOGGLE_CEILING_MIN = (
+    10.0  # 0~255, 천장 숨김 여부만 다른 위 시점 두 장의 최소 차이(가정, 실측 뒤 확정)
+)
+TOGGLE_NOISE_MULT = (
+    3.0  # 그 밖의 그룹 차이는 같은 설정 두 장 차이(노이즈 바닥)의 이 배수 이상
+)
+TOGGLE_FLOOR = 0.5  # 노이즈가 0 이어도 요구하는 최소 차이
+
+
+def toggle_pairs(views: list) -> list:
+    """[(이름, 시점 키, 숨김 그룹)] → 같은 시점에서 숨김이 포함 관계로만 다른 쌍 [(더 숨긴 것, 덜 숨긴 것, 차이 그룹)]"""
+    out = []
+    for a_name, a_pose, a_hide in views:
+        for b_name, b_pose, b_hide in views:
+            if a_pose == b_pose and set(a_hide) > set(b_hide):
+                out.append((a_name, b_name, tuple(sorted(set(a_hide) - set(b_hide)))))
+    return out
+
+
+def toggle_min(diff_groups: tuple, noise: float) -> float:
+    """숨김 차이 그룹·노이즈 바닥 → 요구 최소 평균 절대 차이"""
+    need = max(TOGGLE_FLOOR, TOGGLE_NOISE_MULT * noise)
+    if "ceiling" in diff_groups:
+        need = max(need, TOGGLE_CEILING_MIN)
+    return need

@@ -14,6 +14,20 @@ classDiagram
     +captures: list
     +load(space_dir) SpaceConfig
   }
+  class Capture {
+    +name: str
+    +kind: str
+    +eye: tuple
+    +at: tuple
+    +open: bool
+    +hide: tuple
+  }
+  class Groups {
+    <<module groups>>
+    +GROUPS: tuple
+    +MOUNT_GROUPS: dict
+    +groups_for(kind) tuple
+  }
   class Model {
     +parts: dict
     +placements: list
@@ -40,6 +54,7 @@ classDiagram
     +movable: bool
     +attach_to: str
     +open: Pose
+    +groups: tuple
   }
   class Opening {
     +ident: str
@@ -53,6 +68,9 @@ classDiagram
     +sash_open(opening, cell, wall, room) Pose
   }
   SpaceConfig ..> Model : build_model
+  SpaceConfig *-- Capture
+  Groups ..> Placement : groups
+  Groups ..> Capture : hide 검증
   Model *-- Part
   Model *-- Placement
   Model *-- Opening

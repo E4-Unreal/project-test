@@ -17,7 +17,7 @@ from .floorplan import (
     load_floorplan,
     read_rooms,
 )
-from .groups import groups_for
+from .groups import CEILING, groups_for
 from .open_pose import Pose, door_open_yaw, sash_open
 from .scene import Capture, SpaceConfig
 
@@ -120,13 +120,13 @@ def room_folders(rooms: dict[str, Room], config: SpaceConfig) -> dict[str, str]:
 def auto_captures(
     rooms: dict[str, Room], walls: dict[str, Wall], openings: dict[str, Opening]
 ) -> tuple[Capture, ...]:
-    """방마다 모서리 시점 + 위 시점 + (문이 있으면) 첫 문의 열림 미리보기"""
+    """방마다 모서리 시점 + 위 시점(천장 숨김, 장치는 보임) + (문이 있으면) 첫 문의 열림 미리보기"""
     out = []
     for rid, r in rooms.items():
         eye = (r.x1 - AUTO_EYE_INSET, r.y0 + AUTO_EYE_INSET, AUTO_EYE_Z)
         at = (r.x0 + AUTO_EYE_INSET, r.y1 - AUTO_EYE_INSET, AUTO_AT_Z)
         out.append(Capture(name=f"{rid}_interior", eye=eye, at=at))
-    out.append(Capture(name="top", kind="top", ev100=11.5))
+    out.append(Capture(name="top", kind="top", ev100=11.5, hide=(CEILING,)))
     doors = [o for o in openings.values() if o.kind == "door"]
     if doors:
         o = min(doors, key=lambda d: d.ident)

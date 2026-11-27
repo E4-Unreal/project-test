@@ -1,7 +1,8 @@
 """공간별 설정(scene.yaml) 읽기·검증과 기본값.
 
 - 없으면 기본값: 방 폴더 <방 id>_<도면 name>, 조명 없음, 외벽 없음, 환경 해 10000 lux·실내 EV100 9.5,
-  촬영은 방마다 자동 시점 + 위 시점 + 열림 미리보기
+  촬영은 방마다 자동 시점 + 위 시점(천장 숨김) + 열림 미리보기
+- captures.hide: 그 시점에서 숨길 토글 그룹 목록(spacekit/groups.py), 모르는 그룹은 오류
 """
 
 from __future__ import annotations
@@ -11,6 +12,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 import yaml
+
+from .groups import GROUPS
 
 SUN_LUX = 10000.0
 INDOOR_EV100 = 9.5
@@ -28,12 +31,12 @@ _TOP_KEYS = {
     "environment",
     "captures",
 }
-_CAPTURE_KEYS = {"name", "kind", "eye", "at", "fov", "ev100", "open"}
+_CAPTURE_KEYS = {"name", "kind", "eye", "at", "fov", "ev100", "open", "hide"}
 
 
 @dataclass(frozen=True)
 class Capture:
-    """촬영 시점 하나(원본 좌표 m). kind=top 이면 슬래브 위에서 내려다봄(천장 숨김)"""
+    """촬영 시점 하나(원본 좌표 m). kind=top 이면 슬래브 위에서 내려다봄, hide 는 숨길 토글 그룹"""
 
     name: str
     kind: str = "view"  # view | top
@@ -42,6 +45,7 @@ class Capture:
     fov: float = DEFAULT_FOV
     ev100: float | None = None
     open: bool = False
+    hide: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -174,6 +178,17 @@ def _capture(c: dict, src: str) -> Capture:
         raise ValueError(
             f"scene 읽기 실패: captures.{c['name']} 는 eye·at 필요 ({src})"
         )
+    hide = c.get("hide") or []
+    if not isinstance(hide, (list, tuple)):
+        raise TypeError(
+            f"scene 읽기 실패: captures.{c['name']}.hide 는 그룹 목록 ({src})"
+        )
+    unknown = sorted({str(g) for g in hide} - set(GROUPS))
+    if unknown:
+        raise ValueError(
+            f"scene 읽기 실패: captures.{c['name']}.hide 에 모르는 그룹 {unknown}"
+            f"(허용 {list(GROUPS)}) ({src})"
+        )
     return Capture(
         name=str(c["name"]),
         kind=kind,
@@ -184,4 +199,5 @@ def _capture(c: dict, src: str) -> Capture:
         if "ev100" in c
         else (TOP_EV100 if kind == "top" else None),
         open=bool(c.get("open", False)),
+        hide=tuple(dict.fromkeys(str(g) for g in hide)),
     )
