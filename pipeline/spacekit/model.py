@@ -1,4 +1,4 @@
-"""공간 폴더(floorplan.yaml) → 부품·배치 목록(Model)"""
+"""공간 폴더(floorplan.yaml + scene.yaml) → 부품·배치 목록(Model)"""
 
 from __future__ import annotations
 
@@ -6,23 +6,23 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import parts as P
-from .coords import EPS, rotate, to_ue, ue_yaw
+from .coords import rotate, to_ue, ue_yaw
 from .floorplan import (
     Opening,
     Room,
     Wall,
+    boundary_walls,
     build_openings,
     build_walls,
     load_floorplan,
     read_rooms,
 )
+from .scene import Capture, SpaceConfig
 
-# --- 공간별 값(2단계에서 scene.yaml 로 이동) -------------------------------------------
-ROOM_FOLDERS = {"R01": "R01_MonitoringRoom", "R02": "R02_TestLab"}
-ROOM_BOUNDARY_WALLS = {"R01": ("W2", "W3", "W4"), "R02": ("W1", "W2", "W4", "W5")}
-LED_GRID = {"R01": (3, 1), "R02": (3, 2)}
-LED_SIZE = (1.2, 0.3, 0.05)
-ASSET_PREFIX = "DT"
+AUTO_EYE_INSET = 0.4  # 자동 시점: 윤곽 모서리 안쪽 거리(m)
+AUTO_EYE_Z = 1.7
+AUTO_AT_Z = 0.9
+AUTO_OPEN_BACK = 2.5  # 열림 미리보기: 문 중심에서 방 안쪽으로 물러난 거리(m)
 
 
 @dataclass(frozen=True)
@@ -42,13 +42,16 @@ class Placement:
 
 @dataclass(frozen=True)
 class Model:
-    """도면에서 만든 부품·배치·벽·개구부·방"""
+    """도면에서 만든 부품·배치·벽·개구부·방과 공간 설정"""
 
     parts: dict[str, P.Part]
     placements: list[Placement]
     walls: dict[str, Wall]
     openings: dict[str, Opening]
     rooms: dict[str, Room]
+    config: SpaceConfig
+    room_folders: dict[str, str]
+    captures: tuple[Capture, ...]
 
 
 def _add_part(parts: dict[str, P.Part], part: P.Part) -> None:
@@ -66,20 +69,59 @@ def _place(
     return (frame_origin[0] + rx, frame_origin[1] + ry, frame_origin[2] + local[2])
 
 
+def room_folders(rooms: dict[str, Room], config: SpaceConfig) -> dict[str, str]:
+    """방 폴더 이름: scene.yaml rooms.<id>.folder, 없으면 <방 id>_<도면 name>"""
+    unknown = sorted(set(config.rooms) - set(rooms))
+    if unknown:
+        raise ValueError(f"scene rooms 읽기 실패: 도면에 없는 방 {unknown}")
+    out = {}
+    for rid, r in rooms.items():
+        rc = config.rooms.get(rid)
+        out[rid] = (rc.folder if rc and rc.folder else None) or f"{rid}_{r.name}"
+    return out
+
+
+def auto_captures(
+    rooms: dict[str, Room], walls: dict[str, Wall], openings: dict[str, Opening]
+) -> tuple[Capture, ...]:
+    """방마다 모서리 시점 + 위 시점 + (문이 있으면) 첫 문의 열림 미리보기"""
+    out = []
+    for rid, r in rooms.items():
+        eye = (r.x1 - AUTO_EYE_INSET, r.y0 + AUTO_EYE_INSET, AUTO_EYE_Z)
+        at = (r.x0 + AUTO_EYE_INSET, r.y1 - AUTO_EYE_INSET, AUTO_AT_Z)
+        out.append(Capture(name=f"{rid}_interior", eye=eye, at=at))
+    out.append(Capture(name="top", kind="top", ev100=11.5))
+    doors = [o for o in openings.values() if o.kind == "door"]
+    if doors:
+        o = min(doors, key=lambda d: d.ident)
+        w, r = walls[o.wall], rooms[o.room]
+        cx, cy = w.point((o.along0 + o.along1) / 2)
+        nx, ny = w.left_normal
+        side = 1 if (r.center[0] - cx) * nx + (r.center[1] - cy) * ny > 0 else -1
+        eye = (
+            cx + nx * side * AUTO_OPEN_BACK,
+            cy + ny * side * AUTO_OPEN_BACK,
+            AUTO_EYE_Z,
+        )
+        out.append(
+            Capture(name="open_preview", eye=eye, at=(cx, cy, 1.1), fov=80, open=True)
+        )
+    return tuple(out)
+
+
 def build_model(space_dir: Path) -> Model:
     """공간 폴더 → 부품·배치·벽·개구부"""
-    doc = load_floorplan(Path(space_dir) / "floorplan.yaml")
+    space_dir = Path(space_dir)
+    config = SpaceConfig.load(space_dir)
+    doc = load_floorplan(space_dir / "floorplan.yaml")
     level = doc["levels"][0]
     default_t = float(doc.get("defaults", {}).get("wall_thickness", 0.1))
-    exterior = {
-        w["id"]
-        for w in level["walls"]
-        if float(w.get("thickness", default_t)) > default_t + EPS
-    }
     rooms = read_rooms(level)
-    walls = build_walls(level, default_t, exterior)
-    openings = build_openings(level, walls, rooms, ROOM_BOUNDARY_WALLS, {})
-    names = P.Names(ASSET_PREFIX)
+    walls = build_walls(level, default_t, set(config.exterior_walls))
+    boundary = boundary_walls(rooms, walls)
+    openings = build_openings(level, walls, rooms, boundary, config.opening_rooms)
+    folders = room_folders(rooms, config)
+    names = P.Names(config.asset_name)
     parts: dict[str, P.Part] = {}
     placements: list[Placement] = []
 
@@ -133,26 +175,15 @@ def build_model(space_dir: Path) -> Model:
     for c in level["columns"]:
         sx, sy = (float(v) for v in c["size"])
         name = names("Column", c["id"])
-        _add_part(
-            parts,
-            P.Part(
-                name,
-                "column",
-                P.column_boxes(sx, sy, float(level["height"])),
-                "complex",
-            ),
-        )
+        h = float(level["height"])
+        _add_part(parts, P.Part(name, "column", P.column_boxes(sx, sy, h), "complex"))
         at = (c["at"][0] + sx / 2, c["at"][1] + sy / 2, 0.0)
         put(f"Column_{c['id']}", c["id"], "column", name, at, 0.0, "Structure/Columns")
 
     for rid, r in rooms.items():
         name = names("Ceiling", rid)
-        _add_part(
-            parts,
-            P.Part(
-                name, "ceiling", P.ceiling_boxes(r.x1 - r.x0, r.y1 - r.y0), "complex"
-            ),
-        )
+        boxes = P.ceiling_boxes(r.x1 - r.x0, r.y1 - r.y0)
+        _add_part(parts, P.Part(name, "ceiling", boxes, "complex"))
         put(
             f"Ceiling_{rid}",
             rid,
@@ -165,21 +196,14 @@ def build_model(space_dir: Path) -> Model:
 
     for o in openings.values():
         wall = walls[o.wall]
-        room_folder = ROOM_FOLDERS[o.room]
+        room_folder = folders[o.room]
         origin = (*wall.point(o.along0), o.sill if o.kind == "window" else 0.0)
         a = wall.angle
         if o.kind == "door":
             folder = f"{room_folder}/Doors/{o.ident}"
             fname = names.door_frame(o)
-            _add_part(
-                parts,
-                P.Part(
-                    fname,
-                    "door_frame",
-                    P.door_frame_boxes(o, wall.thickness),
-                    "complex",
-                ),
-            )
+            boxes = P.door_frame_boxes(o, wall.thickness)
+            _add_part(parts, P.Part(fname, "door_frame", boxes, "complex"))
             put(
                 f"Door_{o.ident}_Frame", o.ident, "door_frame", fname, origin, a, folder
             )
@@ -189,35 +213,18 @@ def build_model(space_dir: Path) -> Model:
                 ("L", 1, P.DOOR_FRAME_FACE, True),
                 ("R", -1, o.width - P.DOOR_FRAME_FACE, False),
             ):
-                lname = names.door_leaf(o, side)
-                _add_part(
-                    parts,
-                    P.Part(
-                        lname,
-                        "door_leaf",
-                        P.leaf_boxes(clear_w / 2, leaf_h, sign, glass),
-                        "box",
-                    ),
-                )
+                lname = names.door_leaf(clear_w / 2, leaf_h, side)
+                boxes = P.leaf_boxes(clear_w / 2, leaf_h, sign, glass)
+                _add_part(parts, P.Part(lname, "door_leaf", boxes, "box"))
                 loc = _place(origin, a, (hinge_x, 0, 0))
-                put(
-                    f"Door_{o.ident}_Leaf{side}",
-                    o.ident,
-                    "door_leaf",
-                    lname,
-                    loc,
-                    a,
-                    folder,
-                    movable=True,
-                )
+                label = f"Door_{o.ident}_Leaf{side}"
+                put(label, o.ident, "door_leaf", lname, loc, a, folder, movable=True)
         else:
             folder = f"{room_folder}/Windows/{o.ident}"
             slot = P.SLOT_FRAME_DARK if wall.exterior else P.SLOT_FRAME_WHITE
             fname = names.window_frame(o)
-            _add_part(
-                parts,
-                P.Part(fname, "window_frame", P.window_frame_boxes(o, slot), "complex"),
-            )
+            boxes = P.window_frame_boxes(o, slot)
+            _add_part(parts, P.Part(fname, "window_frame", boxes, "complex"))
             put(
                 f"Window_{o.ident}_Frame",
                 o.ident,
@@ -231,19 +238,22 @@ def build_model(space_dir: Path) -> Model:
                 if cell.op == "fixed":
                     continue
                 sname = names.window_sash(o, cell)
-                _add_part(
-                    parts,
-                    P.Part(sname, "window_sash", P.sash_boxes(o, cell, slot), "box"),
-                )
+                boxes = P.sash_boxes(o, cell, slot)
+                _add_part(parts, P.Part(sname, "window_sash", boxes, "box"))
                 loc = _place(origin, a, P.sash_pivot(o, cell))
                 label = f"Window_{o.ident}_Sash_{cell.row}{cell.col}"
                 put(label, o.ident, "window_sash", sname, loc, a, folder, movable=True)
 
-    led = names.led(LED_SIZE)
-    _add_part(parts, P.Part(led, "led", P.led_boxes(LED_SIZE), "none"))
+    size = config.light_size
+    lit = {rid: rc.grid for rid, rc in config.rooms.items() if rc.grid}
+    if lit:
+        led = names.led(size)
+        _add_part(parts, P.Part(led, "led", P.led_boxes(size), "none"))
     for rid, r in rooms.items():
-        nx, ny = LED_GRID[rid]
-        folder = f"{ROOM_FOLDERS[rid]}/Lighting"
+        if rid not in lit:
+            continue
+        nx, ny = lit[rid]
+        folder = f"{folders[rid]}/Lighting"
         n = 0
         for j in range(ny):
             for i in range(nx):
@@ -260,10 +270,11 @@ def build_model(space_dir: Path) -> Model:
                     folder,
                 )
                 light = {
-                    "width_cm": (LED_SIZE[0] - 0.04) * 100,
-                    "height_cm": (LED_SIZE[1] - 0.04) * 100,
+                    "width_cm": (size[0] - 0.04) * 100,
+                    "height_cm": (size[1] - 0.04) * 100,
+                    "lumens": config.light_lumens,
                 }
-                z = r.ceiling - LED_SIZE[2] - 0.005
+                z = r.ceiling - size[2] - 0.005
                 put(
                     f"RectLight_{rid}_{n:02d}",
                     rid,
@@ -278,4 +289,9 @@ def build_model(space_dir: Path) -> Model:
     labels = [p.label for p in placements]
     if len(labels) != len(set(labels)):
         raise ValueError("배치 라벨 중복")
-    return Model(parts, placements, walls, openings, rooms)
+    captures = (
+        config.captures
+        if config.captures is not None
+        else auto_captures(rooms, walls, openings)
+    )
+    return Model(parts, placements, walls, openings, rooms, config, folders, captures)

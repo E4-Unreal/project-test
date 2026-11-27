@@ -121,8 +121,9 @@ class Names:
     def door_frame(self, o: Opening) -> str:
         return self("DoorFrame", f"{mm(o.width)}x{mm(o.height)}")
 
-    def door_leaf(self, o: Opening, side: str) -> str:
-        return self("DoorLeaf", side)
+    def door_leaf(self, width: float, height: float, side: str) -> str:
+        """문짝 이름에 치수(mm)를 넣어 한 공간의 다른 크기 문과 겹치지 않게"""
+        return self("DoorLeaf", f"{mm(width)}x{mm(height)}", side)
 
     def window_frame(self, o: Opening) -> str:
         return self("Window", o.ident, "Frame")

@@ -1,0 +1,15 @@
+# dt-space 공간 설정(Claude 작성). 도면에 없는 공간별 값을 둔다. 규칙·기본값은 pipeline/spacekit/scene.py.
+schema_version: 1
+asset_name: DtSpace          # 생략하면 id 에서 만듦
+rooms:
+  R01: {folder: R01_MonitoringRoom, lights: {grid: [3, 1]}}  # 격자는 가정
+  R02: {folder: R02_TestLab, lights: {grid: [3, 2]}}
+opening_rooms: {D1: R02, N5: R02}  # 사용자 결정: 칸막이 W5 의 문·창은 실증실험실 소속
+exterior_walls: [W1, W4]           # 서·남 건물 벽(어두운 창틀)
+lights: {size: [1.2, 0.3, 0.05], lumens: 3000, assumed: [size, lumens]}  # 40 W 평판등, 사진 추정
+environment: {sun_lux: 10000, indoor_ev100: 9.5}  # 가정: 흐린 낮, 실내 고정 노출
+captures:
+  - {name: R02_interior, eye: [9.2, 0.4, 1.7], at: [0.6, 6.8, 0.9], fov: 90}
+  - {name: R01_interior, eye: [9.2, 9.8, 1.7], at: [0.6, 7.2, 0.9], fov: 90}
+  - {name: top, kind: top, ev100: 11.5}
+  - {name: open_preview, eye: [5.2, 2.3, 1.7], at: [0.6, 6.0, 1.1], fov: 80, open: true}

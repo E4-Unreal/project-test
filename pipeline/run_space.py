@@ -248,6 +248,8 @@ def run_step(
             "-nosound",
         ]
         cmd.append(f"-ExecutePythonScript={script}")
+        # 에디터 로그는 프로젝트 Saved/Logs 에서 실행마다 덮이므로 단계별로 따로 남김
+        cmd.append(f"-ABSLOG={build_dir / 'logs' / f'{step}-editor.log'}")
     t0 = time.perf_counter()
     log.info("단계 시작: %s", step)
     code = run_process(cmd, env, log_path, args.timeout)

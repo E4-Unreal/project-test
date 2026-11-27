@@ -8,7 +8,7 @@ import yaml
 
 PIPELINE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PIPELINE))
-from spacekit import coords, floorplan, parts
+from spacekit import coords, floorplan, parts, scene
 from spacekit.model import build_model
 
 SPACES = PIPELINE.parent / "spaces"
@@ -137,3 +137,140 @@ def test_rejects_bad_schema(tmp_path):
     p.write_text("schema_version: 2\nlevels: []\n", encoding="utf-8")
     with pytest.raises(ValueError, match="schema_version"):
         floorplan.load_floorplan(p)
+
+
+# --- 공간별 값 분리(scene.yaml) ---------------------------------------------------------
+DT = SPACES / "dt-space"
+
+
+def _copy_space(tmp_path, name="tmp-space", scene_edit=None, plan_edit=None):
+    """dt-space 사본(scene·floorplan 을 고쳐서) → 공간 폴더"""
+    dst = tmp_path / name
+    dst.mkdir()
+    plan = yaml.safe_load((DT / "floorplan.yaml").read_text(encoding="utf-8"))
+    scene = yaml.safe_load((DT / "scene.yaml").read_text(encoding="utf-8"))
+    if plan_edit:
+        plan_edit(plan)
+    if scene_edit:
+        scene_edit(scene)
+    (dst / "floorplan.yaml").write_text(
+        yaml.safe_dump(plan, allow_unicode=True), encoding="utf-8"
+    )
+    if scene is not None:
+        (dst / "scene.yaml").write_text(
+            yaml.safe_dump(scene, allow_unicode=True), encoding="utf-8"
+        )
+    return dst
+
+
+def test_boundary_walls_from_outline():
+    # 지금 배정(옛 ROOM_BOUNDARY_WALLS) + 칸막이 W5 는 두 방 모두의 경계
+    model = build_model(DT)
+    got = floorplan.boundary_walls(model.rooms, model.walls)
+    assert got == {"R01": ("W2", "W3", "W4", "W5"), "R02": ("W1", "W2", "W4", "W5")}
+
+
+def test_opening_rooms_required_between_rooms(tmp_path):
+    def drop_d1(scene):
+        scene["opening_rooms"].pop("D1")
+
+    with pytest.raises(ValueError, match="D1.*두 방 사이 벽 W5"):
+        build_model(_copy_space(tmp_path, scene_edit=drop_d1))
+
+
+def test_opening_rooms_unknown_opening(tmp_path):
+    def add_bad(scene):
+        scene["opening_rooms"]["X9"] = "R01"
+
+    with pytest.raises(ValueError, match="X9"):
+        build_model(_copy_space(tmp_path, scene_edit=add_bad))
+
+
+def test_rejects_non_rectangular_room(tmp_path):
+    def l_shape(plan):
+        plan["levels"][0]["spaces"][0]["outline"] = [
+            [0.1, 7.04],
+            [9.55, 7.04],
+            [9.55, 9.97],
+            [5, 9.97],
+            [5, 8],
+            [0.1, 8],
+        ]
+
+    with pytest.raises(ValueError, match="직사각형 방만 지원"):
+        build_model(_copy_space(tmp_path, plan_edit=l_shape))
+
+
+def test_scene_rejects_unknown_key():
+    with pytest.raises(ValueError, match="모르는 키"):
+        scene.parse_scene("x", {"schema_version": 1, "lightz": {}})
+
+
+def test_scene_lights_need_size():
+    doc = {"schema_version": 1, "rooms": {"R01": {"lights": {"grid": [1, 1]}}}}
+    with pytest.raises(ValueError, match="lights.size"):
+        scene.parse_scene("x", doc)
+
+
+def test_asset_name_from_id():
+    assert scene.asset_name_from_id("dt-space") == "DtSpace"
+    assert scene.asset_name_from_id("office_3f") == "Office3f"
+
+
+def test_scene_values_in_names_and_tags():
+    model = build_model(DT)
+    assert all(name.startswith("SM_DtSpace_") for name in model.parts)
+    assert model.config.sun_lux == 10000 and model.config.indoor_ev100 == 9.5
+
+
+def test_generic_defaults_without_captures_and_folders(tmp_path):
+    # 범용성: captures·rooms.folder 를 지운 사본은 자동 시점과 <id>_<이름> 폴더
+    def strip(scene):
+        scene.pop("captures")
+        scene.pop("asset_name")
+        for rc in scene["rooms"].values():
+            rc.pop("folder")
+
+    model = build_model(_copy_space(tmp_path, scene_edit=strip))
+    assert model.room_folders == {"R01": "R01_모니터링룸", "R02": "R02_실증실험실"}
+    assert [c.name for c in model.captures] == [
+        "R01_interior",
+        "R02_interior",
+        "top",
+        "open_preview",
+    ]
+    assert model.config.asset_name == "TmpSpace"
+    for c in model.captures:
+        if c.kind == "view":
+            r = model.rooms[c.name.split("_")[0]] if not c.open else None
+            if r:
+                assert r.x0 < c.eye[0] < r.x1 and r.y0 < c.eye[1] < r.y1
+
+
+def test_generic_without_scene_file(tmp_path):
+    # scene.yaml 이 아예 없으면 외벽·조명 없음, 두 방 사이 개구부는 opening_rooms 없이 오류
+    with pytest.raises(ValueError, match="opening_rooms"):
+        build_model(_no_scene(tmp_path))
+
+
+def _no_scene(tmp_path):
+    dst = tmp_path / "bare-space"
+    dst.mkdir()
+    (dst / "floorplan.yaml").write_bytes((DT / "floorplan.yaml").read_bytes())
+    return dst
+
+
+def test_two_door_sizes_do_not_collide(tmp_path):
+    def resize_d3(plan):
+        for o in plan["levels"][0]["openings"]:
+            if o["id"] == "D3":
+                o["width"] = 1.8
+
+    model = build_model(_copy_space(tmp_path, plan_edit=resize_d3))
+    leaves = sorted({p.mesh for p in model.placements if p.kind == "door_leaf"})
+    assert leaves == [
+        "SM_DtSpace_DoorLeaf_750x2050_L",
+        "SM_DtSpace_DoorLeaf_750x2050_R",
+        "SM_DtSpace_DoorLeaf_850x2050_L",
+        "SM_DtSpace_DoorLeaf_850x2050_R",
+    ]

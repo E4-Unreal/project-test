@@ -1,7 +1,9 @@
-"""공간 레벨 스크립트 공용(에디터 Python, -ExecutePythonScript 절대 경로): 경로, 모델 읽기, 결과 JSON, 에디터 종료.
+"""공간 레벨 스크립트 공용(에디터 Python, -ExecutePythonScript 절대 경로): 경로·이름, 모델, 결과 JSON, 에디터 종료.
 
 - 환경 변수(run_space.py 가 넘김): SPACE_DIR(공간 폴더), SPACE_BUILD_DIR(build/<id>), SPACE_RUN_NONCE,
-  SPACE_KEEP_EDITOR=1(끝나도 에디터 유지)
+  SPACE_REBUILD_SHARED=1(공용 재질 다시 만들기), SPACE_KEEP_EDITOR=1(끝나도 에디터 유지)
+- 콘텐츠: /Game/Spaces/<AssetName>/{Meshes,Maps,LevelInstances}, 공용 재질 /Game/Spaces/Shared/Materials
+- 액터 태그: Space:<공간 id>, Space.Elem:<원본 ID>, Space.Kind:<종류>
 - 도면 해석은 pipeline/spacekit(블렌더와 공용) 한 곳
 """
 
@@ -18,19 +20,16 @@ for _p in (PIPELINE_DIR, PIPELINE_DIR / ".pylib"):
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
 
-from spacekit import parts as P  # noqa: F401 — ue_* 스크립트가 dc.P 로 씀
+import yaml
+from spacekit import parts as P  # noqa: F401 — ue_* 스크립트가 uc.P 로 씀
+from spacekit.coords import to_ue  # noqa: F401 — ue_* 스크립트가 uc.to_ue 로 씀
 from spacekit.model import build_model
 
-ROOT_DIR = "/Game/DTSpace"
-MESH_DIR = f"{ROOT_DIR}/Meshes"
-MAT_DIR = f"{ROOT_DIR}/Materials"
-MAP_PATH = f"{ROOT_DIR}/Maps/L_DTSpace"
-LI_PATH = f"{ROOT_DIR}/LevelInstances/LI_DTSpace_Building"
-BP_DIR = f"{ROOT_DIR}/Blueprints"
-PLA_PATH = f"{BP_DIR}/BPP_DTSpace_Building"
-LI_LABEL = "LI_DTSpace_Building"
-ID_TAG = "DT.ID:"
-KIND_TAG = "DT.Kind:"
+SPACES_ROOT = "/Game/Spaces"
+SHARED_MAT_DIR = f"{SPACES_ROOT}/Shared/Materials"
+SPACE_TAG = "Space:"
+ELEM_TAG = "Space.Elem:"
+KIND_TAG = "Space.Kind:"
 
 
 def _env_dir(name: str) -> Path:
@@ -54,6 +53,34 @@ def fbx_dir() -> Path:
 
 def load_model():
     return build_model(space_dir())
+
+
+def load_expect() -> dict:
+    path = space_dir() / "expect.yaml"
+    if not path.is_file():
+        return {}
+    with open(path, encoding="utf-8") as f:
+        return yaml.safe_load(f) or {}
+
+
+class SpacePaths:
+    """공간 하나의 언리얼 콘텐츠 경로·라벨"""
+
+    def __init__(self, model) -> None:
+        a = model.config.asset_name
+        self.space_id = model.config.space_id
+        self.root = f"{SPACES_ROOT}/{a}"
+        self.mesh_dir = f"{self.root}/Meshes"
+        self.map_path = f"{self.root}/Maps/L_{a}"
+        self.li_path = f"{self.root}/LevelInstances/LI_{a}_Building"
+        self.li_label = f"LI_{a}_Building"
+
+    def tags(self, ident: str, kind: str) -> list:
+        return [
+            unreal.Name(f"{SPACE_TAG}{self.space_id}"),
+            unreal.Name(f"{ELEM_TAG}{ident}"),
+            unreal.Name(f"{KIND_TAG}{kind}"),
+        ]
 
 
 def result_path(name: str) -> Path:
@@ -92,9 +119,8 @@ def quit_editor() -> None:
 
 
 def all_actors() -> list:
-    return list(
-        unreal.get_editor_subsystem(unreal.EditorActorSubsystem).get_all_level_actors()
-    )
+    eas = unreal.get_editor_subsystem(unreal.EditorActorSubsystem)
+    return list(eas.get_all_level_actors())
 
 
 def actors_by_label() -> dict:
@@ -110,9 +136,14 @@ def world_actors() -> list:
     return list(unreal.GameplayStatics.get_all_actors_of_class(world, unreal.Actor))
 
 
-def space_actors() -> list:
-    """공간 ID 태그가 붙은 액터(Level Instance 안 포함)"""
-    return [a for a in world_actors() if any(str(t).startswith(ID_TAG) for t in a.tags)]
+def space_actors(space_id: str) -> list:
+    """그 공간 태그가 붙은 액터(Level Instance 안 포함)"""
+    want = f"{SPACE_TAG}{space_id}"
+    return [a for a in world_actors() if any(str(t) == want for t in a.tags)]
+
+
+def has_space_tag(actor) -> bool:
+    return any(str(t).startswith(SPACE_TAG) for t in actor.tags)
 
 
 def open_level(path: str) -> None:

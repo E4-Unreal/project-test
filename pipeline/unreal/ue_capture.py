@@ -1,9 +1,9 @@
-"""L_DTSpace 스크린샷 4장(에디터 Python, -RenderOffscreen): 실증실험실·모니터링룸 실내, 천장 숨긴 위 시점, 열림 미리보기.
+"""공간 메인 맵 촬영(에디터 Python, -RenderOffscreen): 모델의 촬영 시점(scene.yaml captures 또는 자동 시점).
 
-- 맵 열기 → LI 로드·셰이더 대기 → 예열 프레임 → 카메라별 고해상도 스크린샷 → 파일·천장 밝기 확인 → 종료
-- 열림 미리보기: 저장 없이 D1 문짝 ±90°, N2 아래 창짝 기울임(맵 변경은 저장하지 않음)
-- 천장 밝기: 실내 사진 위쪽 띠의 평균 휘도(0~255)가 임계값 이하면 실패(1차의 "천장 검게 나옴" 재발 검사)
-- 결과: <결과 폴더>/shot.json, PNG 는 <결과 폴더>/shots/. 틱 단계 전체 10분 제한
+- 맵 열기 → LI 로드·셰이더 대기 → 예열 프레임 → 시점별 고해상도 스크린샷 → 파일·천장 밝기 확인 → 종료
+- kind=top 시점은 천장을 숨기고 위에서 내려다봄(북쪽이 화면 위). open=true 시점은 저장 없이 문짝·창짝을 연 자세
+- 천장 밝기: 실내 시점(view, 열림 아님) 사진 위쪽 띠의 평균 휘도(0~255)가 임계값 미만이면 실패
+- 결과: SPACE_BUILD_DIR/results/capture.json, PNG 는 SPACE_BUILD_DIR/shots/. 틱 단계 전체 시간 제한
 """
 
 import math
@@ -17,18 +17,19 @@ import zlib
 import unreal
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import ue_common as dc
+import ue_common as uc
 
 RES = (1920, 1080)
 WARMUP_FRAMES = 600  # Lumen 수렴용
 WARMUP_MIN_S = 10.0
-SHOT_TIMEOUT_S = 600.0
-TOP_EV100 = 11.5  # 천장을 숨겨 해가 바로 드는 위 시점 전용 노출
+SETTLE_FRAMES = 30  # 시점·자세 바꾼 뒤 더 기다리는 프레임
+SHOT_TIMEOUT_S = 900.0
+TOP_HEIGHT_M = 40.0
+TOP_FOV = 30.0
 CEILING_BAND = 0.12  # 실내 사진 위쪽 12 % 띠 = 천장
 CEILING_MIN_LUMA = 60.0  # 0~255, 이보다 어두우면 천장 검게 나옴으로 판정(가정 임계값)
-CEILING_VIEWS = ("R02_interior", "R01_interior")
-CEILING_LABELS = ("Ceiling_R01", "Ceiling_R02")
-# 열림 미리보기: 라벨 → (yaw 더함, roll 더함)
+SCALABILITY = (3,)
+# 열림 미리보기 자세(3단계에서 open_pose 로 대체): 라벨 → (yaw 더함, roll 더함)
 OPEN_POSE = {
     "Door_D1_LeafL": (90.0, 0.0),
     "Door_D1_LeafR": (-90.0, 0.0),
@@ -43,7 +44,7 @@ def png_band_luma(path: str, band: float) -> float:
         data = f.read()
     if data[:8] != b"\x89PNG\r\n\x1a\n":
         raise ValueError(f"PNG 읽기 실패: 머리 아님 ({path})")
-    pos, idat, w = 8, [], 0
+    pos, idat, w, h, bpp = 8, [], 0, 0, 3
     while pos < len(data):
         length, ctype = struct.unpack(">I4s", data[pos : pos + 8])
         body = data[pos + 8 : pos + 8 + length]
@@ -97,60 +98,71 @@ def _aim(src: unreal.Vector, dst: unreal.Vector) -> unreal.Rotator:
     )
 
 
-def _views():
-    """(이름, 위치, 회전, FOV, 노출 EV100 또는 None, 천장 숨김, 열림 자세)"""
-    v = unreal.Vector
-    r02_eye, r02_at = v(920, -40, 170), v(60, -680, 90)
-    r01_eye, r01_at = v(920, -980, 170), v(60, -720, 90)
-    open_eye, open_at = v(520, -230, 170), v(60, -600, 110)
-    top_eye = v(476.5, -497.5, 4000.0)  # 슬래브 가운데 위 40 m, 북쪽이 화면 위(yaw −90)
-    return [
-        ("R02_interior", r02_eye, _aim(r02_eye, r02_at), 90.0, None, False, False),
-        ("R01_interior", r01_eye, _aim(r01_eye, r01_at), 90.0, None, False, False),
-        (
-            "top",
-            top_eye,
-            unreal.Rotator(roll=0.0, pitch=-90.0, yaw=-90.0),
-            30.0,
-            TOP_EV100,
-            True,
-            False,
-        ),
-        ("open_preview", open_eye, _aim(open_eye, open_at), 80.0, None, False, True),
-    ]
+def plan_views(model) -> list:
+    """모델 촬영 시점 → (이름, 위치, 회전, FOV, EV100, 천장 숨김, 열림, 천장 밝기 검사)"""
+    out = []
+    xs = [r.x0 for r in model.rooms.values()] + [r.x1 for r in model.rooms.values()]
+    ys = [r.y0 for r in model.rooms.values()] + [r.y1 for r in model.rooms.values()]
+    for c in model.captures:
+        if c.kind == "top":
+            cx, cy = (min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2
+            eye = unreal.Vector(*uc.to_ue(cx, cy, TOP_HEIGHT_M))
+            rot = unreal.Rotator(roll=0.0, pitch=-90.0, yaw=-90.0)  # 북쪽이 화면 위
+            out.append((c.name, eye, rot, TOP_FOV, c.ev100, True, False, False))
+            continue
+        eye, at = unreal.Vector(*uc.to_ue(*c.eye)), unreal.Vector(*uc.to_ue(*c.at))
+        out.append(
+            (c.name, eye, _aim(eye, at), c.fov, c.ev100, False, c.open, not c.open)
+        )
+    return out
 
 
 class ShotRunner:
     def __init__(self):
         self.result = {"ok": False, "shots": {}}
-        self.out_dir = str(dc.build_dir() / "shots")
-        os.makedirs(self.out_dir, exist_ok=True)
+        self.model = uc.load_model()
+        self.paths = uc.SpacePaths(self.model)
+        self.out_dir = uc.build_dir() / "shots"
+        self.out_dir.mkdir(parents=True, exist_ok=True)
         self.start = time.monotonic()
         self.frames = 0
         self.queue = []
+        self.planned = 0
         self.task = None
         self.current = None
         self.handle = None
         self.li = None
         self.actors = {}
+        self.ceilings = []
         self.busy = (
             False  # finish_loading_before_screenshot 가 Slate 틱을 돌려 콜백이 재진입함
         )
 
     def setup(self) -> None:
-        dc.open_level(dc.MAP_PATH)
+        uc.open_level(self.paths.map_path)
         # 무인 실행은 확장성 Low(GlobalIlluminationQuality 0 → r.Lumen.DiffuseIndirect.Allow 0)라 Lumen GI 가 꺼짐
-        # (벽이 하늘색, 아래 향한 천장이 검게 나오던 원인) → 촬영 동안 Epic
+        # (벽이 하늘색, 아래 향한 천장이 검게 나오던 원인) → 촬영 동안 지정 단계
         world = unreal.get_editor_subsystem(
             unreal.UnrealEditorSubsystem
         ).get_editor_world()
-        unreal.SystemLibrary.execute_console_command(world, "scalability 3")
-        lis = [a for a in dc.all_actors() if type(a) is unreal.LevelInstance]
+        unreal.SystemLibrary.execute_console_command(
+            world, f"scalability {SCALABILITY[-1]}"
+        )
+        lis = [a for a in uc.all_actors() if type(a) is unreal.LevelInstance]
         if len(lis) != 1:
             raise RuntimeError(f"LI 액터 수 {len(lis)}")
         self.li = lis[0]
         eas = unreal.get_editor_subsystem(unreal.EditorActorSubsystem)
-        for name, loc, rot, fov, ev, hide_ceiling, open_pose in _views():
+        for (
+            name,
+            loc,
+            rot,
+            fov,
+            ev,
+            hide_ceiling,
+            open_pose,
+            check_ceiling,
+        ) in plan_views(self.model):
             cam = eas.spawn_actor_from_class(unreal.CameraActor, loc, rot)
             cam.set_actor_label(f"ShotCam_{name}")
             comp = cam.camera_component
@@ -164,16 +176,21 @@ class ShotRunner:
                 pp.set_editor_property("auto_exposure_max_brightness", ev)
                 comp.set_editor_property("post_process_settings", pp)
                 comp.set_editor_property("post_process_blend_weight", 1.0)
-            self.queue.append((name, cam, hide_ceiling, open_pose))
+            self.queue.append((name, cam, hide_ceiling, open_pose, check_ceiling))
+        self.planned = len(self.queue)
 
     def _collect_li_actors(self) -> bool:
         if not self.li.is_loaded():
             return False
-        by_label = {a.get_actor_label(): a for a in dc.space_actors()}
-        need = (*CEILING_LABELS, *OPEN_POSE)
-        if any(n not in by_label for n in need):
+        by_label = {
+            a.get_actor_label(): a for a in uc.space_actors(self.paths.space_id)
+        }
+        if len(by_label) < len(self.model.placements):
             return False
         self.actors = by_label
+        self.ceilings = [
+            by_label[p.label] for p in self.model.placements if p.kind == "ceiling"
+        ]
         unreal.AutomationLibrary.finish_loading_before_screenshot()
         return True
 
@@ -189,7 +206,7 @@ class ShotRunner:
     def _tick(self) -> None:
         try:
             if time.monotonic() - self.start > SHOT_TIMEOUT_S:
-                raise TimeoutError(f"스크린샷 단계 {SHOT_TIMEOUT_S:.0f}s 초과")
+                raise TimeoutError(f"촬영 단계 {SHOT_TIMEOUT_S:.0f}s 초과")
             if not self.actors and not self._collect_li_actors():
                 return
             self.frames += 1
@@ -206,20 +223,24 @@ class ShotRunner:
                 self._start_next()
                 return
             shots = self.result["shots"].values()
-            self.result["ok"] = all(s.get("ok") for s in shots) and len(
-                self.result["shots"]
-            ) == len(_views())
+            self.result["ok"] = (
+                all(s.get("ok") for s in shots)
+                and len(self.result["shots"]) == self.planned
+            )
             self._end()
-        except Exception:  # noqa: BLE001 — 에디터·블렌더 안 최상위: 어떤 실패든 결과 JSON 에 남기고 종료
+        except Exception:  # noqa: BLE001 — 에디터 안 최상위: 어떤 실패든 결과 JSON 에 남기고 종료
             self.result["error"] = traceback.format_exc()
             self._end()
 
     def _set_open_pose(self, opened: bool) -> dict:
         applied = {}
+        sign = 1.0 if opened else -1.0
         for label, (dyaw, droll) in OPEN_POSE.items():
-            a = self.actors[label]
+            a = self.actors.get(label)
+            if a is None:
+                applied[label] = False
+                continue
             base = a.get_actor_rotation()
-            sign = 1.0 if opened else -1.0
             want = unreal.Rotator(
                 roll=base.roll + sign * droll,
                 pitch=base.pitch,
@@ -227,19 +248,17 @@ class ShotRunner:
             )
             a.set_actor_rotation(want, False)
             got = a.get_actor_rotation()
-            applied[label] = (
-                abs(((got.yaw - want.yaw) + 180) % 360 - 180) < 0.1
-                and abs(got.roll - want.roll) < 0.1
-            )
+            yaw_ok = abs(((got.yaw - want.yaw) + 180) % 360 - 180) < 0.1
+            applied[label] = yaw_ok and abs(got.roll - want.roll) < 0.1
         return applied
 
     def _start_next(self) -> None:
-        name, cam, hide_ceiling, open_pose = self.queue.pop(0)
-        for lbl in CEILING_LABELS:
-            self.actors[lbl].static_mesh_component.set_visibility(not hide_ceiling)
+        name, cam, hide_ceiling, open_pose, check_ceiling = self.queue.pop(0)
+        for a in self.ceilings:
+            a.static_mesh_component.set_visibility(not hide_ceiling)
         if open_pose:
             self.result["open_pose_applied"] = self._set_open_pose(True)
-        path = os.path.join(self.out_dir, f"dtspace_{name}.png")
+        path = str(self.out_dir / f"{name}.png")
         if os.path.exists(path):
             os.remove(path)
         unreal.AutomationLibrary.finish_loading_before_screenshot()
@@ -248,13 +267,12 @@ class ShotRunner:
         )
         if self.task is None or not self.task.is_valid_task():
             raise RuntimeError(f"스크린샷 작업 생성 실패: {name}")
-        self.current = (name, path, time.monotonic())
-        unreal.log(f"DTSpace 스크린샷 요청: {name}")
-        self.frames = WARMUP_FRAMES - 30  # 시점 바뀐 뒤 몇 프레임 더 수렴
+        self.current = (name, path, time.monotonic(), check_ceiling, open_pose)
+        unreal.log(f"공간 스크린샷 요청: {name}")
+        self.frames = WARMUP_FRAMES - SETTLE_FRAMES
 
     def _finish_current(self) -> None:
-        name, path, t0 = self.current
-        unreal.log(f"DTSpace 스크린샷 완료 판정: {name} 파일={os.path.isfile(path)}")
+        name, path, t0, check_ceiling, open_pose = self.current
         ok = os.path.isfile(path) and os.path.getsize(path) > 0
         shot = {
             "path": path,
@@ -262,12 +280,14 @@ class ShotRunner:
             "seconds": round(time.monotonic() - t0, 1),
             "bytes": os.path.getsize(path) if ok else 0,
         }
-        if ok and name in CEILING_VIEWS:
+        if ok and check_ceiling:
             luma = png_band_luma(path, CEILING_BAND)
             shot["ceiling_luma"] = round(luma, 1)
             if luma < CEILING_MIN_LUMA:
                 shot["ok"] = False
                 shot["why"] = f"천장 띠 평균 휘도 {luma:.1f} < {CEILING_MIN_LUMA}"
+        if open_pose:
+            self._set_open_pose(False)
         self.result["shots"][name] = shot
         self.task = None
         self.current = None
@@ -277,17 +297,25 @@ class ShotRunner:
             unreal.unregister_slate_post_tick_callback(self.handle)
             self.handle = None
         self.result["frames_total_s"] = round(time.monotonic() - self.start, 1)
-        dc.write_result("capture", self.result)
-        unreal.EditorPythonScripting.set_keep_python_script_alive(False)
-        dc.quit_editor()
+        try:
+            uc.write_result("capture", self.result)
+        finally:
+            unreal.EditorPythonScripting.set_keep_python_script_alive(False)
+            uc.quit_editor()
 
 
-_runner = ShotRunner()
+_runner = None
 try:
     # -ExecutePythonScript 는 스크립트가 끝나면 바로 에디터를 닫으므로 틱 콜백 동안 살려 둠
     unreal.EditorPythonScripting.set_keep_python_script_alive(True)
+    _runner = ShotRunner()
     _runner.setup()
     _runner.handle = unreal.register_slate_post_tick_callback(_runner.tick)
-except Exception:  # noqa: BLE001 — 에디터·블렌더 안 최상위: 어떤 실패든 결과 JSON 에 남기고 종료
-    _runner.result["error"] = traceback.format_exc()
-    _runner._end()
+except Exception:  # noqa: BLE001 — 에디터 안 최상위: 어떤 실패든 결과 JSON 에 남기고 종료
+    if _runner is None:
+        uc.write_result("capture", {"ok": False, "error": traceback.format_exc()})
+        unreal.EditorPythonScripting.set_keep_python_script_alive(False)
+        uc.quit_editor()
+    else:
+        _runner.result["error"] = traceback.format_exc()
+        _runner._end()

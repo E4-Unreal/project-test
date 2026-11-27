@@ -1,9 +1,9 @@
-"""dt-space 레벨 생성(에디터 Python): 블렌더 FBX 임포트 → Level Instance 레벨 배치 → 메인 맵 → Packed Level Actor 시험.
+"""공간 레벨 생성(에디터 Python): 블렌더 FBX 임포트 → Level Instance 레벨 배치 → 메인 맵.
 
-- 입력: floorplans/dt-space.yaml(배치), Test/SourceArt/DTSpace/Export/*.fbx(build_models.py 출력)
-- /Game/DTSpace 를 통째로 지우고 다시 만듦(빈 맵을 먼저 열어 L_DTSpace 잠금 해제). 그 밖의 콘텐츠는 건드리지 않음
-- 결과: Saved/DTSpace/build.json(또는 DTSPACE_RESULT_DIR)
-실행 예: UnrealEditor.exe Test.uproject -RenderOffscreen -unattended -nosplash -nosound -ExecutePythonScript=<이 파일>
+- 입력: SPACE_DIR(floorplan·scene.yaml), SPACE_BUILD_DIR/fbx/*.fbx(blender_build_parts.py 출력)
+- /Game/Spaces/<AssetName> 를 통째로 지우고 다시 만듦(빈 맵을 먼저 열어 맵 잠금 해제). 그 밖의 콘텐츠는 건드리지 않음
+- 공용 재질 /Game/Spaces/Shared/Materials: 에셋 단위로 없는 것만 만듦. SPACE_REBUILD_SHARED=1 이면 지우고 다시 만듦
+- 결과: SPACE_BUILD_DIR/results/level.json
 """
 
 import os
@@ -13,56 +13,48 @@ import time
 import unreal
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import ue_common as dc
+import ue_common as uc
 
-dy = dc.P
-
-# 인스턴스 재질: 이름 → (기본색, metallic, roughness, 발광색)
+P = uc.P
+MASTER = "M_Space_Master"
+GLASS = "M_Space_Glass"
+# 재질 칸 → (기본색, metallic, roughness, 발광색). 인스턴스 이름은 MI_Space_<칸>
 MI_SPECS = {
-    "MI_DT_Wall": ((0.85, 0.85, 0.83), 0.0, 0.85, None),
-    "MI_DT_Floor": ((0.33, 0.31, 0.29), 0.0, 0.6, None),
-    "MI_DT_Ceiling": ((0.9, 0.9, 0.88), 0.0, 0.9, None),
-    "MI_DT_DoorPaint": ((0.92, 0.92, 0.9), 0.0, 0.5, None),
-    "MI_DT_FrameDark": ((0.11, 0.12, 0.13), 0.5, 0.45, None),
-    "MI_DT_FrameWhite": ((0.9, 0.9, 0.9), 0.0, 0.5, None),
-    "MI_DT_Metal": ((0.75, 0.75, 0.75), 1.0, 0.3, None),
-    "MI_DT_LED": ((1.0, 1.0, 1.0), 0.0, 0.5, (12.0, 12.0, 11.0)),
+    P.SLOT_WALL: ((0.85, 0.85, 0.83), 0.0, 0.85, None),
+    P.SLOT_FLOOR: ((0.33, 0.31, 0.29), 0.0, 0.6, None),
+    P.SLOT_CEILING: ((0.9, 0.9, 0.88), 0.0, 0.9, None),
+    P.SLOT_DOOR: ((0.92, 0.92, 0.9), 0.0, 0.5, None),
+    P.SLOT_FRAME_DARK: ((0.11, 0.12, 0.13), 0.5, 0.45, None),
+    P.SLOT_FRAME_WHITE: ((0.9, 0.9, 0.9), 0.0, 0.5, None),
+    P.SLOT_METAL: ((0.75, 0.75, 0.75), 1.0, 0.3, None),
+    P.SLOT_LED_HOUSING: ((0.9, 0.9, 0.9), 0.0, 0.5, None),
+    P.SLOT_EMISSIVE: ((1.0, 1.0, 1.0), 0.0, 0.5, (12.0, 12.0, 11.0)),
 }
-SLOT_MATERIAL = {
-    dy.SLOT_WALL: "MI_DT_Wall",
-    dy.SLOT_FLOOR: "MI_DT_Floor",
-    dy.SLOT_CEILING: "MI_DT_Ceiling",
-    dy.SLOT_DOOR: "MI_DT_DoorPaint",
-    dy.SLOT_FRAME_DARK: "MI_DT_FrameDark",
-    dy.SLOT_FRAME_WHITE: "MI_DT_FrameWhite",
-    dy.SLOT_METAL: "MI_DT_Metal",
-    dy.SLOT_LED_HOUSING: "MI_DT_FrameWhite",
-    dy.SLOT_EMISSIVE: "MI_DT_LED",
-    dy.SLOT_GLASS: "M_DT_Glass",
-}
-RECT_LIGHT_LUMENS = 3000.0  # 40 W 평판등 가정
-INDOOR_EV100 = 9.5  # 실내 고정 노출(가정값)
-SUN_LUX = 10000.0  # 흐린 낮 정도(가정값, 기본 10 lux 면 창밖 하늘이 검게 나옴)
+RECT_LIGHT_RADIUS_CM = 900.0
 
 
-def reset_folder() -> None:
+def mi_name(slot: str) -> str:
+    return f"MI_Space_{slot}"
+
+
+def reset_folder(paths: uc.SpacePaths) -> None:
     unreal.EditorLoadingAndSavingUtils.new_blank_map(False)
     eal = unreal.EditorAssetLibrary
-    if eal.does_directory_exist(dc.ROOT_DIR) and not eal.delete_directory(dc.ROOT_DIR):
-        raise RuntimeError(f"{dc.ROOT_DIR} 삭제 실패")
-    for sub in ("Meshes", "Materials", "Maps", "LevelInstances", "Blueprints"):
-        eal.make_directory(f"{dc.ROOT_DIR}/{sub}")
+    if eal.does_directory_exist(paths.root) and not eal.delete_directory(paths.root):
+        raise RuntimeError(f"{paths.root} 삭제 실패")
+    for sub in ("Meshes", "Maps", "LevelInstances"):
+        eal.make_directory(f"{paths.root}/{sub}")
 
 
-def import_meshes(model) -> dict:
+def import_meshes(model, paths: uc.SpacePaths) -> dict:
     tasks = []
     for name in sorted(model.parts):
-        fbx = str(dc.fbx_dir() / f"{name}.fbx")
-        if not os.path.isfile(fbx):
-            raise FileNotFoundError(f"FBX 없음: {fbx} (build_models.py 먼저 실행)")
+        fbx = uc.fbx_dir() / f"{name}.fbx"
+        if not fbx.is_file():
+            raise FileNotFoundError(f"FBX 없음: {fbx} (run_space.py parts 먼저 실행)")
         task = unreal.AssetImportTask()
-        task.set_editor_property("filename", fbx)
-        task.set_editor_property("destination_path", dc.MESH_DIR)
+        task.set_editor_property("filename", str(fbx))
+        task.set_editor_property("destination_path", paths.mesh_dir)
         task.set_editor_property("destination_name", name)
         task.set_editor_property("automated", True)
         task.set_editor_property("replace_existing", True)
@@ -71,24 +63,21 @@ def import_meshes(model) -> dict:
     unreal.AssetToolsHelpers.get_asset_tools().import_asset_tasks(tasks)
     meshes = {}
     for name in model.parts:
-        asset = unreal.EditorAssetLibrary.load_asset(f"{dc.MESH_DIR}/{name}")
+        asset = unreal.EditorAssetLibrary.load_asset(f"{paths.mesh_dir}/{name}")
         if not isinstance(asset, unreal.StaticMesh):
-            found = [
-                str(p)
-                for p in unreal.EditorAssetLibrary.list_assets(
-                    dc.MESH_DIR, recursive=True
-                )
-            ]
-            raise TypeError(f"메시 임포트 실패: {name} (있는 에셋 {found[:40]})")
+            found = unreal.EditorAssetLibrary.list_assets(
+                paths.mesh_dir, recursive=True
+            )
+            raise TypeError(
+                f"메시 임포트 실패: {name} (있는 에셋 {[str(p) for p in found][:40]})"
+            )
         meshes[name] = asset
     return meshes
 
 
-def create_materials() -> dict:
-    at = unreal.AssetToolsHelpers.get_asset_tools()
-    mel = unreal.MaterialEditingLibrary
+def _create_master(at, mel):
     master = at.create_asset(
-        "M_DT_Master", dc.MAT_DIR, unreal.Material, unreal.MaterialFactoryNew()
+        MASTER, uc.SHARED_MAT_DIR, unreal.Material, unreal.MaterialFactoryNew()
     )
     params = [
         (
@@ -120,38 +109,21 @@ def create_materials() -> dict:
         expr = mel.create_material_expression(master, cls, -400, y)
         expr.set_editor_property("parameter_name", pname)
         if cls is unreal.MaterialExpressionVectorParameter:
+            black = pname == "Emissive"
             default = (
                 unreal.LinearColor(0, 0, 0, 1)
-                if pname == "Emissive"
+                if black
                 else unreal.LinearColor(0.8, 0.8, 0.8, 1)
             )
             expr.set_editor_property("default_value", default)
         mel.connect_material_property(expr, "", prop)
     mel.recompile_material(master)
+    return master
 
-    out = {}
-    for name, (color, metallic, rough, emissive) in MI_SPECS.items():
-        mi = at.create_asset(
-            name,
-            dc.MAT_DIR,
-            unreal.MaterialInstanceConstant,
-            unreal.MaterialInstanceConstantFactoryNew(),
-        )
-        mel.set_material_instance_parent(mi, master)
-        mel.set_material_instance_vector_parameter_value(
-            mi, "BaseColor", unreal.LinearColor(*color, 1.0)
-        )
-        mel.set_material_instance_scalar_parameter_value(mi, "Metallic", metallic)
-        mel.set_material_instance_scalar_parameter_value(mi, "Roughness", rough)
-        if emissive:
-            mel.set_material_instance_vector_parameter_value(
-                mi, "Emissive", unreal.LinearColor(*emissive, 1.0)
-            )
-        mel.update_material_instance(mi)
-        out[name] = mi
 
+def _create_glass(at, mel):
     glass = at.create_asset(
-        "M_DT_Glass", dc.MAT_DIR, unreal.Material, unreal.MaterialFactoryNew()
+        GLASS, uc.SHARED_MAT_DIR, unreal.Material, unreal.MaterialFactoryNew()
     )
     glass.set_editor_property("blend_mode", unreal.BlendMode.BLEND_TRANSLUCENT)
     glass.set_editor_property("two_sided", True)
@@ -176,8 +148,65 @@ def create_materials() -> dict:
             expr.set_editor_property("r", value)
         mel.connect_material_property(expr, "", prop)
     mel.recompile_material(glass)
-    out["M_DT_Glass"] = glass
-    return out
+    return glass
+
+
+def ensure_shared_materials(rebuild: bool) -> tuple[dict, dict]:
+    """칸 → 재질. 에셋마다 있으면 그대로, 없으면 만듦(rebuild 면 폴더째 다시)"""
+    eal = unreal.EditorAssetLibrary
+    at = unreal.AssetToolsHelpers.get_asset_tools()
+    mel = unreal.MaterialEditingLibrary
+    exists = eal.does_directory_exist(uc.SHARED_MAT_DIR)
+    if rebuild and exists and not eal.delete_directory(uc.SHARED_MAT_DIR):
+        raise RuntimeError(f"{uc.SHARED_MAT_DIR} 삭제 실패")
+    eal.make_directory(uc.SHARED_MAT_DIR)
+    created, kept = [], []
+
+    def get(name: str, make):
+        path = f"{uc.SHARED_MAT_DIR}/{name}"
+        if eal.does_asset_exist(path):
+            kept.append(name)
+            return eal.load_asset(path), False
+        created.append(name)
+        return make(), True
+
+    master, new_master = get(MASTER, lambda: _create_master(at, mel))
+    out = {}
+    for slot, (color, metallic, rough, emissive) in MI_SPECS.items():
+        name = mi_name(slot)
+
+        def make_mi(
+            name=name, color=color, metallic=metallic, rough=rough, emissive=emissive
+        ):
+            mi = at.create_asset(
+                name,
+                uc.SHARED_MAT_DIR,
+                unreal.MaterialInstanceConstant,
+                unreal.MaterialInstanceConstantFactoryNew(),
+            )
+            mel.set_material_instance_parent(mi, master)
+            mel.set_material_instance_vector_parameter_value(
+                mi, "BaseColor", unreal.LinearColor(*color, 1.0)
+            )
+            mel.set_material_instance_scalar_parameter_value(mi, "Metallic", metallic)
+            mel.set_material_instance_scalar_parameter_value(mi, "Roughness", rough)
+            if emissive:
+                mel.set_material_instance_vector_parameter_value(
+                    mi, "Emissive", unreal.LinearColor(*emissive, 1.0)
+                )
+            mel.update_material_instance(mi)
+            return mi
+
+        mi, new_mi = get(name, make_mi)
+        if new_master and not new_mi:
+            mel.set_material_instance_parent(
+                mi, master
+            )  # 마스터만 새로 만든 경우 부모 다시 연결
+        out[slot] = mi
+    out[P.SLOT_GLASS], _ = get(GLASS, lambda: _create_glass(at, mel))
+    if created and not eal.save_directory(uc.SHARED_MAT_DIR, only_if_is_dirty=True):
+        raise RuntimeError(f"{uc.SHARED_MAT_DIR} 저장 실패")
+    return out, {"created": created, "kept": kept, "rebuild": rebuild}
 
 
 def setup_meshes(model, meshes: dict, materials: dict) -> dict:
@@ -193,11 +222,11 @@ def setup_meshes(model, meshes: dict, materials: dict) -> dict:
         slots = []
         for i, sm in enumerate(mesh.static_materials):
             slot = str(sm.material_slot_name)
-            if slot not in SLOT_MATERIAL:
+            if slot not in materials:
                 raise RuntimeError(
-                    f"{name} 재질 칸 {slot} 대응 없음(기대 {sorted(SLOT_MATERIAL)})"
+                    f"{name} 재질 칸 {slot} 대응 없음(기대 {sorted(materials)})"
                 )
-            mesh.set_material(i, materials[SLOT_MATERIAL[slot]])
+            mesh.set_material(i, materials[slot])
             slots.append(slot)
         sms.remove_collisions(mesh)
         body = mesh.get_editor_property("body_setup")
@@ -224,11 +253,11 @@ def setup_meshes(model, meshes: dict, materials: dict) -> dict:
     return info
 
 
-def delete_import_leftovers(meshes: dict) -> list:
+def delete_import_leftovers(meshes: dict, paths: uc.SpacePaths) -> list:
     """FBX 재질 칸 때문에 Interchange 가 만든 재질·텍스처 등(메시 외) 지우기"""
     keep = {m.get_path_name().split(".")[0] for m in meshes.values()}
     removed = []
-    for path in unreal.EditorAssetLibrary.list_assets(dc.MESH_DIR, recursive=True):
+    for path in unreal.EditorAssetLibrary.list_assets(paths.mesh_dir, recursive=True):
         pkg = str(path).split(".")[0]
         if pkg not in keep:
             if not unreal.EditorAssetLibrary.delete_asset(pkg):
@@ -247,35 +276,25 @@ def spawn(cls, label: str, loc, rot, folder: str):
     return actor
 
 
-def build_li_level(model, meshes: dict) -> dict:
+def build_li_level(model, meshes: dict, paths: uc.SpacePaths) -> dict:
     les = unreal.get_editor_subsystem(unreal.LevelEditorSubsystem)
-    if not les.new_level(dc.LI_PATH):
-        raise RuntimeError(f"레벨 생성 실패: {dc.LI_PATH}")
+    if not les.new_level(paths.li_path):
+        raise RuntimeError(f"레벨 생성 실패: {paths.li_path}")
     counts = {}
     for p in model.placements:
         loc = unreal.Vector(*p.location)
         if p.kind == "rect_light":
-            actor = spawn(
-                unreal.RectLight,
-                p.label,
-                loc,
-                unreal.Rotator(roll=0.0, pitch=-90.0, yaw=0.0),
-                p.folder,
-            )
+            rot = unreal.Rotator(roll=0.0, pitch=-90.0, yaw=0.0)
+            actor = spawn(unreal.RectLight, p.label, loc, rot, p.folder)
             comp = actor.rect_light_component
             comp.set_editor_property("intensity_units", unreal.LightUnits.LUMENS)
-            comp.set_editor_property("intensity", RECT_LIGHT_LUMENS)
+            comp.set_editor_property("intensity", p.light["lumens"])
             comp.set_editor_property("source_width", p.light["width_cm"])
             comp.set_editor_property("source_height", p.light["height_cm"])
-            comp.set_editor_property("attenuation_radius", 900.0)
+            comp.set_editor_property("attenuation_radius", RECT_LIGHT_RADIUS_CM)
         else:
-            actor = spawn(
-                unreal.StaticMeshActor,
-                p.label,
-                loc,
-                unreal.Rotator(roll=0.0, pitch=0.0, yaw=p.yaw),
-                p.folder,
-            )
+            rot = unreal.Rotator(roll=0.0, pitch=0.0, yaw=p.yaw)
+            actor = spawn(unreal.StaticMeshActor, p.label, loc, rot, p.folder)
             comp = actor.static_mesh_component
             comp.set_mobility(
                 unreal.ComponentMobility.MOVABLE
@@ -286,44 +305,43 @@ def build_li_level(model, meshes: dict) -> dict:
             if model.parts[p.mesh].collision == "none":
                 comp.set_collision_profile_name("NoCollision")
                 comp.set_collision_enabled(unreal.CollisionEnabled.NO_COLLISION)
-        actor.tags = [
-            unreal.Name(f"{dc.ID_TAG}{p.ident}"),
-            unreal.Name(f"{dc.KIND_TAG}{p.kind}"),
-        ]
+        actor.tags = paths.tags(p.ident, p.kind)
         counts[p.kind] = counts.get(p.kind, 0) + 1
     if not les.save_current_level():
-        raise RuntimeError(f"레벨 저장 실패: {dc.LI_PATH}")
+        raise RuntimeError(f"레벨 저장 실패: {paths.li_path}")
     return counts
 
 
-def build_main_map(result: dict) -> None:
+def build_main_map(model, paths: uc.SpacePaths, result: dict) -> None:
     les = unreal.get_editor_subsystem(unreal.LevelEditorSubsystem)
-    if not les.new_level(dc.MAP_PATH):
-        raise RuntimeError(f"맵 생성 실패: {dc.MAP_PATH}")
-    world = unreal.EditorAssetLibrary.load_asset(dc.LI_PATH)
+    if not les.new_level(paths.map_path):
+        raise RuntimeError(f"맵 생성 실패: {paths.map_path}")
+    world = unreal.EditorAssetLibrary.load_asset(paths.li_path)
     if not isinstance(world, unreal.World):
-        raise TypeError(f"LI 레벨 읽기 실패: {dc.LI_PATH}")
+        raise TypeError(f"LI 레벨 읽기 실패: {paths.li_path}")
+    rot = unreal.Rotator
     li = spawn(
         unreal.LevelInstance,
-        dc.LI_LABEL,
+        paths.li_label,
         unreal.Vector(0, 0, 0),
-        unreal.Rotator(0, 0, 0),
+        rot(0, 0, 0),
         "Building",
     )
     if not li.set_world_asset(world):
         raise RuntimeError("LevelInstance world_asset 지정 실패")
     li.load_level_instance()
 
-    rot = unreal.Rotator
+    cfg = model.config
+    sun_rot = rot(roll=0, pitch=-40, yaw=-60)
     sun = spawn(
         unreal.DirectionalLight,
         "Sun",
         unreal.Vector(0, 0, 1000),
-        rot(roll=0, pitch=-40, yaw=-60),
+        sun_rot,
         "Environment",
     )
     sun.light_component.set_editor_property("atmosphere_sun_light", True)
-    sun.light_component.set_editor_property("intensity", SUN_LUX)
+    sun.light_component.set_editor_property("intensity", cfg.sun_lux)
     sky = spawn(
         unreal.SkyLight,
         "SkyLight",
@@ -357,13 +375,12 @@ def build_main_map(result: dict) -> None:
     s = ppv.settings
     s.set_editor_property("override_auto_exposure_min_brightness", True)
     s.set_editor_property("override_auto_exposure_max_brightness", True)
-    s.set_editor_property("auto_exposure_min_brightness", INDOOR_EV100)
-    s.set_editor_property("auto_exposure_max_brightness", INDOOR_EV100)
+    s.set_editor_property("auto_exposure_min_brightness", cfg.indoor_ev100)
+    s.set_editor_property("auto_exposure_max_brightness", cfg.indoor_ev100)
     ppv.set_editor_property("settings", s)
-    r = dc.load_model().rooms["R02"]
-    start = unreal.Vector(
-        (r.x0 + r.x1) / 2 * 100, -((r.y0 + r.y1) / 2 - 1.5) * 100, 100
-    )  # 남쪽 창 쪽에서 북쪽을 봄
+    # 가장 넓은 방 가운데, 북쪽을 봄
+    r = max(model.rooms.values(), key=lambda r: (r.x1 - r.x0) * (r.y1 - r.y0))
+    start = unreal.Vector(*uc.to_ue(r.center[0], r.center[1], 1.0))
     spawn(
         unreal.PlayerStart,
         "PlayerStart",
@@ -372,78 +389,36 @@ def build_main_map(result: dict) -> None:
         "Gameplay",
     )
     if not les.save_current_level():
-        raise RuntimeError(f"맵 저장 실패: {dc.MAP_PATH}")
+        raise RuntimeError(f"맵 저장 실패: {paths.map_path}")
     result["main_map"] = {
         "li_world": li.get_world_asset().get_path_name()
     }  # 로드 확인은 check(틱 필요)
 
 
-def _ism_count(actor) -> int:
-    return len(actor.get_components_by_class(unreal.InstancedStaticMeshComponent))
-
-
-def try_packed_level_actor(result: dict) -> None:
-    """LI 로부터 Packed Level Actor 블루프린트 시험(에디터 Python 에 노출된 함수만)"""
-    world = unreal.EditorAssetLibrary.load_asset(dc.LI_PATH)
-    info = {}
-    bp = unreal.BlueprintEditorLibrary.create_blueprint_asset_with_parent(
-        dc.PLA_PATH, unreal.PackedLevelActor
-    )
-    info["blueprint_created"] = bp is not None
-    if bp is not None:
-        cdo = unreal.get_default_object(
-            unreal.BlueprintEditorLibrary.generated_class(bp)
-        )
-        info["cdo_set_world_asset"] = bool(cdo.set_world_asset(world))
-        unreal.BlueprintEditorLibrary.compile_blueprint(bp)
-        unreal.EditorAssetLibrary.save_loaded_asset(bp, False)
-    # 저장하지 않는 빈 맵에서 인스턴스의 ISM(묶인 메시) 수 확인
-    unreal.EditorLoadingAndSavingUtils.new_blank_map(False)
-    eas = unreal.get_editor_subsystem(unreal.EditorActorSubsystem)
-    if bp is not None:
-        inst = eas.spawn_actor_from_class(
-            unreal.BlueprintEditorLibrary.generated_class(bp), unreal.Vector(0, 0, 0)
-        )
-        info["blueprint_instance_ism"] = _ism_count(inst) if inst else None
-    plain = eas.spawn_actor_from_class(unreal.PackedLevelActor, unreal.Vector(0, 0, 0))
-    plain.set_world_asset(world)
-    plain.load_level_instance()
-    info["plain_actor_ism"] = _ism_count(plain)
-    info["packed"] = bool(info.get("blueprint_instance_ism"))
-    if bp is not None and not info["packed"]:
-        # 묶이지 않은 빈 블루프린트는 PLA 로 오해되므로 지움(묶기 함수 FPackedLevelActorUtils 는 Python 미노출)
-        if not unreal.EditorAssetLibrary.delete_asset(dc.PLA_PATH):
-            raise RuntimeError(f"빈 PLA 블루프린트 삭제 실패: {dc.PLA_PATH}")
-        info["blueprint_deleted"] = True
-    result["packed_level_actor"] = info
-
-
 def build(result: dict) -> None:
     t0 = time.perf_counter()
-    model = dc.load_model()
-    reset_folder()
-    meshes = import_meshes(model)
-    materials = create_materials()
+    model = uc.load_model()
+    paths = uc.SpacePaths(model)
+    reset_folder(paths)
+    meshes = import_meshes(model, paths)
+    materials, result["shared_materials"] = ensure_shared_materials(
+        os.environ.get("SPACE_REBUILD_SHARED") == "1"
+    )
     result["mesh_setup"] = setup_meshes(model, meshes, materials)
-    result["removed_import_leftovers"] = delete_import_leftovers(meshes)
-    if not unreal.EditorAssetLibrary.save_directory(
-        dc.ROOT_DIR, only_if_is_dirty=False
-    ):
-        raise RuntimeError(f"{dc.ROOT_DIR} 저장 실패")
-    result["li_actor_counts"] = build_li_level(model, meshes)
-    build_main_map(result)
-    try_packed_level_actor(result)
-    if not unreal.EditorAssetLibrary.save_directory(
-        dc.ROOT_DIR, only_if_is_dirty=False
-    ):
-        raise RuntimeError(f"{dc.ROOT_DIR} 저장 실패")
+    result["removed_import_leftovers"] = delete_import_leftovers(meshes, paths)
+    if not unreal.EditorAssetLibrary.save_directory(paths.root, only_if_is_dirty=False):
+        raise RuntimeError(f"{paths.root} 저장 실패")
+    result["li_actor_counts"] = build_li_level(model, meshes, paths)
+    build_main_map(model, paths, result)
+    if not unreal.EditorAssetLibrary.save_directory(paths.root, only_if_is_dirty=False):
+        raise RuntimeError(f"{paths.root} 저장 실패")
     result["placements"] = len(model.placements)
     result["assets"] = sorted(
         str(p)
-        for p in unreal.EditorAssetLibrary.list_assets(dc.ROOT_DIR, recursive=True)
+        for p in unreal.EditorAssetLibrary.list_assets(paths.root, recursive=True)
     )
-    result["ok"] = result["main_map"]["li_world"].startswith(dc.LI_PATH)
+    result["ok"] = result["main_map"]["li_world"].startswith(paths.li_path)
     result["seconds"] = round(time.perf_counter() - t0, 1)
 
 
-dc.run_and_quit("level", build)
+uc.run_and_quit("level", build)
