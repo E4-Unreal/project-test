@@ -88,3 +88,7 @@ Test/SourceArt/DTSpace/.pylib/
 
 # 에디터 Python 캐시
 __pycache__/
+
+# 공간 파이프라인 생성물·내려받은 라이브러리(원본은 spaces/<id>/*.yaml, 다시 만드는 법은 pipeline/README.md)
+/build/
+pipeline/.pylib/

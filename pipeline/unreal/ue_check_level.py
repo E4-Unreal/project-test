@@ -14,9 +14,9 @@ import traceback
 import unreal
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import dtspace_common as dc
+import ue_common as dc
 
-dy = dc.dy
+dy = dc.P
 TOL_CM = 0.1  # 1 mm
 TRACE_PROFILE = "Pawn"
 LOAD_TIMEOUT_S = 120.0
@@ -25,7 +25,14 @@ LOAD_TIMEOUT_S = 120.0
 INDEPENDENT_BOUNDS = {
     "Wall_W1": (-10.0, -10.0, 0.0, 963.0, 10.0, 280.0),  # L자 양끝 연장 x −10~963
     "Floor_S1": (-10.0, -1005.0, -20.0, 963.0, 10.0, 0.0),  # 원본 y −0.1~10.05
-    "Door_D1_Frame": (65.0, None, 0.0, 225.0, None, 210.0),  # C1 동쪽 면 0.65 부터 폭 1.6
+    "Door_D1_Frame": (
+        65.0,
+        None,
+        0.0,
+        225.0,
+        None,
+        210.0,
+    ),  # C1 동쪽 면 0.65 부터 폭 1.6
     "Window_N1_Frame": (None, -828.0, 113.0, None, -738.0, 276.0),  # y 7.38~8.28
     "Window_N2_Frame": (None, -600.0, 106.0, None, -410.0, 224.0),  # y 4.1~6.0
     "Window_N3_Frame": (186.0, None, 105.0, 381.0, None, 265.0),  # x 1.86~3.81
@@ -47,11 +54,26 @@ def _traces():
     return [
         ("floor_R01", v(480, -850, 250), v(480, -850, -50), "Floor_S1"),
         ("floor_R02", v(300, -354, 250), v(300, -354, -50), "Floor_S1"),
-        ("door_D1_closed", v(90, -650, 100), v(90, -760, 100), "Door_D1_LeafL"),  # 왼쪽 문짝(유리 x 112~130 피함)
+        (
+            "door_D1_closed",
+            v(90, -650, 100),
+            v(90, -760, 100),
+            "Door_D1_LeafL",
+        ),  # 왼쪽 문짝(유리 x 112~130 피함)
         ("door_D2_closed", v(875, -950, 100), v(875, -1060, 100), "Door_D2_LeafL"),
         ("wall_W5", v(500, -650, 50), v(500, -760, 50), "Wall_W5"),
-        ("window_N3_fixed", v(280, -60, 140), v(280, 60, 140), "Window_N3_Frame"),  # 아래 고정 칸(105~170)
-        ("window_N3_sliding", v(230, -60, 220), v(230, 60, 220), "Window_N3_Sash_10"),  # 위 미닫이 서쪽 칸
+        (
+            "window_N3_fixed",
+            v(280, -60, 140),
+            v(280, 60, 140),
+            "Window_N3_Frame",
+        ),  # 아래 고정 칸(105~170)
+        (
+            "window_N3_sliding",
+            v(230, -60, 220),
+            v(230, 60, 220),
+            "Window_N3_Sash_10",
+        ),  # 위 미닫이 서쪽 칸
         ("ceiling_R02", v(300, -354, 250), v(300, -354, 320), "Ceiling_R02"),
     ]
 
@@ -88,7 +110,8 @@ def check_li_level(model, result: dict, failures: list) -> None:
     extra = sorted(
         lbl
         for lbl, acts in labels.items()
-        if lbl not in expected and any(str(t).startswith(dc.ID_TAG) for a in acts for t in a.tags)
+        if lbl not in expected
+        and any(str(t).startswith(dc.ID_TAG) for a in acts for t in a.tags)
     )
     if extra:
         failures.append(f"배치 목록에 없는 DT 액터 {extra}")
@@ -99,9 +122,15 @@ def check_li_level(model, result: dict, failures: list) -> None:
             failures.append(f"{lbl} 액터 수 {len(acts)}(기대 1)")
             continue
         a = actors[lbl] = acts[0]
-        loc, rot, scale = a.get_actor_location(), a.get_actor_rotation(), a.get_actor_scale3d()
+        loc, rot, scale = (
+            a.get_actor_location(),
+            a.get_actor_rotation(),
+            a.get_actor_scale3d(),
+        )
         if any(abs(g - e) > TOL_CM for g, e in zip((loc.x, loc.y, loc.z), p.location)):
-            failures.append(f"{lbl} 위치 {[round(loc.x, 2), round(loc.y, 2), round(loc.z, 2)]} ≠ {list(p.location)}")
+            failures.append(
+                f"{lbl} 위치 {[round(loc.x, 2), round(loc.y, 2), round(loc.z, 2)]} ≠ {list(p.location)}"
+            )
         if p.kind != "rect_light" and abs(((rot.yaw - p.yaw) + 180) % 360 - 180) > 0.01:
             failures.append(f"{lbl} yaw {rot.yaw:.3f} ≠ {p.yaw}")
         if any(abs(s - 1.0) > 1e-6 for s in (scale.x, scale.y, scale.z)):
@@ -111,7 +140,9 @@ def check_li_level(model, result: dict, failures: list) -> None:
         if p.mesh:
             mesh = a.static_mesh_component.static_mesh
             if mesh is None or mesh.get_name() != p.mesh:
-                failures.append(f"{lbl} 메시 {mesh.get_name() if mesh else None} ≠ {p.mesh}")
+                failures.append(
+                    f"{lbl} 메시 {mesh.get_name() if mesh else None} ≠ {p.mesh}"
+                )
     result["actors_matched"] = len(actors)
 
     # 메시: 경계(FBX 단위·축 변환), Nanite, 충돌
@@ -125,9 +156,15 @@ def check_li_level(model, result: dict, failures: list) -> None:
         got = [box.min.x, box.min.y, box.min.z, box.max.x, box.max.y, box.max.z]
         exp = dy.ue_mesh_bounds(part)
         if any(abs(g - e) > TOL_CM for g, e in zip(got, exp)):
-            failures.append(f"메시 {name} 경계 {[round(v, 2) for v in got]} ≠ {[round(v, 2) for v in exp]}")
-        nanite = mesh.get_editor_property("nanite_settings").get_editor_property("enabled")
-        flag = mesh.get_editor_property("body_setup").get_editor_property("collision_trace_flag")
+            failures.append(
+                f"메시 {name} 경계 {[round(v, 2) for v in got]} ≠ {[round(v, 2) for v in exp]}"
+            )
+        nanite = mesh.get_editor_property("nanite_settings").get_editor_property(
+            "enabled"
+        )
+        flag = mesh.get_editor_property("body_setup").get_editor_property(
+            "collision_trace_flag"
+        )
         want = (
             unreal.CollisionTraceFlag.CTF_USE_COMPLEX_AS_SIMPLE
             if part.collision == "complex"
@@ -137,7 +174,11 @@ def check_li_level(model, result: dict, failures: list) -> None:
             failures.append(f"메시 {name} Nanite 켜짐")
         if part.collision != "none" and flag != want:
             failures.append(f"메시 {name} 충돌 {flag} ≠ {want}")
-        mesh_info[name] = {"bounds": [round(v, 2) for v in got], "nanite": nanite, "trace_flag": str(flag)}
+        mesh_info[name] = {
+            "bounds": [round(v, 2) for v in got],
+            "nanite": nanite,
+            "trace_flag": str(flag),
+        }
     result["meshes"] = mesh_info
 
     indep = {}
@@ -161,7 +202,9 @@ def check_li_level(model, result: dict, failures: list) -> None:
         b = _bounds(actors["Window_N2_Sash_10"])
         indep["Window_N2_Sash_10.min_y"] = round(b[1], 2)
         if abs(b[1] - (-595.0)) > 0.5 or b[4] <= -595.0:
-            failures.append(f"N2 옆열림 창짝이 북쪽 경첩에서 남쪽으로 펼쳐지지 않음: y {b[1]:.1f}~{b[4]:.1f}")
+            failures.append(
+                f"N2 옆열림 창짝이 북쪽 경첩에서 남쪽으로 펼쳐지지 않음: y {b[1]:.1f}~{b[4]:.1f}"
+            )
     result["independent"] = indep
 
     world = unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem).get_editor_world()
@@ -192,14 +235,16 @@ class MainMapCheck:
             loaded = bool(self.lis) and all(li.is_loaded() for li in self.lis)
             if not loaded and time.monotonic() - self.start < LOAD_TIMEOUT_S:
                 return
-            n_dt = len(dc.dt_actors())
+            n_dt = len(dc.space_actors())
             if n_dt == 0 and loaded and time.monotonic() - self.start < LOAD_TIMEOUT_S:
                 return  # 로드 직후 액터 등록 대기
             info = {
                 "level_instances": len(self.lis),
                 "loaded": loaded,
                 "dt_actors_in_li": n_dt,
-                "world_asset": self.lis[0].get_world_asset().get_path_name() if self.lis else None,
+                "world_asset": self.lis[0].get_world_asset().get_path_name()
+                if self.lis
+                else None,
                 "wait_s": round(time.monotonic() - self.start, 1),
             }
             if len(self.lis) != 1:
@@ -207,9 +252,13 @@ class MainMapCheck:
             if not loaded:
                 self.failures.append(f"LI 로드 안 됨({LOAD_TIMEOUT_S:.0f}s)")
             if info["world_asset"] and not info["world_asset"].startswith(dc.LI_PATH):
-                self.failures.append(f"LI world_asset {info['world_asset']} ≠ {dc.LI_PATH}")
+                self.failures.append(
+                    f"LI world_asset {info['world_asset']} ≠ {dc.LI_PATH}"
+                )
             if n_dt != len(self.model.placements):
-                self.failures.append(f"LI 안 DT 액터 {n_dt} ≠ 배치 {len(self.model.placements)}")
+                self.failures.append(
+                    f"LI 안 DT 액터 {n_dt} ≠ 배치 {len(self.model.placements)}"
+                )
             self.result["main_map"] = info
             self.result["packed_level_actor"] = {
                 "asset_exists": unreal.EditorAssetLibrary.does_asset_exist(dc.PLA_PATH),

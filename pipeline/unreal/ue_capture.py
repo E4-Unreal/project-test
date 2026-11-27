@@ -17,7 +17,7 @@ import zlib
 import unreal
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import dtspace_common as dc
+import ue_common as dc
 
 RES = (1920, 1080)
 WARMUP_FRAMES = 600  # Lumen 수렴용
@@ -50,7 +50,9 @@ def png_band_luma(path: str, band: float) -> float:
         if ctype == b"IHDR":
             w, h, depth, color, _, _, interlace = struct.unpack(">IIBBBBB", body)
             if depth != 8 or color not in (2, 6) or interlace:
-                raise ValueError(f"PNG 읽기 실패: 지원하지 않는 형식 depth={depth} color={color} ({path})")
+                raise ValueError(
+                    f"PNG 읽기 실패: 지원하지 않는 형식 depth={depth} color={color} ({path})"
+                )
             bpp = 3 if color == 2 else 4
         elif ctype == b"IDAT":
             idat.append(body)
@@ -76,7 +78,9 @@ def png_band_luma(path: str, band: float) -> float:
             elif ftype == 4:
                 p = a + b - c
                 pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
-                line[i] = (line[i] + (a if pa <= pb and pa <= pc else b if pb <= pc else c)) & 255
+                line[i] = (
+                    line[i] + (a if pa <= pb and pa <= pc else b if pb <= pc else c)
+                ) & 255
         for x in range(0, stride, bpp * 4):  # 4픽셀마다 표본
             total += 0.2126 * line[x] + 0.7152 * line[x + 1] + 0.0722 * line[x + 2]
             count += 1
@@ -87,7 +91,9 @@ def png_band_luma(path: str, band: float) -> float:
 def _aim(src: unreal.Vector, dst: unreal.Vector) -> unreal.Rotator:
     dx, dy, dz = dst.x - src.x, dst.y - src.y, dst.z - src.z
     return unreal.Rotator(
-        roll=0.0, pitch=math.degrees(math.atan2(dz, math.hypot(dx, dy))), yaw=math.degrees(math.atan2(dy, dx))
+        roll=0.0,
+        pitch=math.degrees(math.atan2(dz, math.hypot(dx, dy))),
+        yaw=math.degrees(math.atan2(dy, dx)),
     )
 
 
@@ -101,7 +107,15 @@ def _views():
     return [
         ("R02_interior", r02_eye, _aim(r02_eye, r02_at), 90.0, None, False, False),
         ("R01_interior", r01_eye, _aim(r01_eye, r01_at), 90.0, None, False, False),
-        ("top", top_eye, unreal.Rotator(roll=0.0, pitch=-90.0, yaw=-90.0), 30.0, TOP_EV100, True, False),
+        (
+            "top",
+            top_eye,
+            unreal.Rotator(roll=0.0, pitch=-90.0, yaw=-90.0),
+            30.0,
+            TOP_EV100,
+            True,
+            False,
+        ),
         ("open_preview", open_eye, _aim(open_eye, open_at), 80.0, None, False, True),
     ]
 
@@ -109,7 +123,7 @@ def _views():
 class ShotRunner:
     def __init__(self):
         self.result = {"ok": False, "shots": {}}
-        self.out_dir = os.path.join(os.path.dirname(dc.result_path("shot")), "shots")
+        self.out_dir = str(dc.build_dir() / "shots")
         os.makedirs(self.out_dir, exist_ok=True)
         self.start = time.monotonic()
         self.frames = 0
@@ -119,13 +133,17 @@ class ShotRunner:
         self.handle = None
         self.li = None
         self.actors = {}
-        self.busy = False  # finish_loading_before_screenshot 가 Slate 틱을 돌려 콜백이 재진입함
+        self.busy = (
+            False  # finish_loading_before_screenshot 가 Slate 틱을 돌려 콜백이 재진입함
+        )
 
     def setup(self) -> None:
         dc.open_level(dc.MAP_PATH)
         # 무인 실행은 확장성 Low(GlobalIlluminationQuality 0 → r.Lumen.DiffuseIndirect.Allow 0)라 Lumen GI 가 꺼짐
         # (벽이 하늘색, 아래 향한 천장이 검게 나오던 원인) → 촬영 동안 Epic
-        world = unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem).get_editor_world()
+        world = unreal.get_editor_subsystem(
+            unreal.UnrealEditorSubsystem
+        ).get_editor_world()
         unreal.SystemLibrary.execute_console_command(world, "scalability 3")
         lis = [a for a in dc.all_actors() if type(a) is unreal.LevelInstance]
         if len(lis) != 1:
@@ -151,7 +169,7 @@ class ShotRunner:
     def _collect_li_actors(self) -> bool:
         if not self.li.is_loaded():
             return False
-        by_label = {a.get_actor_label(): a for a in dc.dt_actors()}
+        by_label = {a.get_actor_label(): a for a in dc.space_actors()}
         need = (*CEILING_LABELS, *OPEN_POSE)
         if any(n not in by_label for n in need):
             return False
@@ -175,7 +193,10 @@ class ShotRunner:
             if not self.actors and not self._collect_li_actors():
                 return
             self.frames += 1
-            if self.frames < WARMUP_FRAMES or time.monotonic() - self.start < WARMUP_MIN_S:
+            if (
+                self.frames < WARMUP_FRAMES
+                or time.monotonic() - self.start < WARMUP_MIN_S
+            ):
                 return
             if self.task is not None:
                 if not self.task.is_task_done():
@@ -185,7 +206,9 @@ class ShotRunner:
                 self._start_next()
                 return
             shots = self.result["shots"].values()
-            self.result["ok"] = all(s.get("ok") for s in shots) and len(self.result["shots"]) == len(_views())
+            self.result["ok"] = all(s.get("ok") for s in shots) and len(
+                self.result["shots"]
+            ) == len(_views())
             self._end()
         except Exception:  # noqa: BLE001 — 에디터·블렌더 안 최상위: 어떤 실패든 결과 JSON 에 남기고 종료
             self.result["error"] = traceback.format_exc()
@@ -197,10 +220,17 @@ class ShotRunner:
             a = self.actors[label]
             base = a.get_actor_rotation()
             sign = 1.0 if opened else -1.0
-            want = unreal.Rotator(roll=base.roll + sign * droll, pitch=base.pitch, yaw=base.yaw + sign * dyaw)
+            want = unreal.Rotator(
+                roll=base.roll + sign * droll,
+                pitch=base.pitch,
+                yaw=base.yaw + sign * dyaw,
+            )
             a.set_actor_rotation(want, False)
             got = a.get_actor_rotation()
-            applied[label] = abs(((got.yaw - want.yaw) + 180) % 360 - 180) < 0.1 and abs(got.roll - want.roll) < 0.1
+            applied[label] = (
+                abs(((got.yaw - want.yaw) + 180) % 360 - 180) < 0.1
+                and abs(got.roll - want.roll) < 0.1
+            )
         return applied
 
     def _start_next(self) -> None:
@@ -213,7 +243,9 @@ class ShotRunner:
         if os.path.exists(path):
             os.remove(path)
         unreal.AutomationLibrary.finish_loading_before_screenshot()
-        self.task = unreal.AutomationLibrary.take_high_res_screenshot(RES[0], RES[1], path, camera=cam, delay=4.0)
+        self.task = unreal.AutomationLibrary.take_high_res_screenshot(
+            RES[0], RES[1], path, camera=cam, delay=4.0
+        )
         if self.task is None or not self.task.is_valid_task():
             raise RuntimeError(f"스크린샷 작업 생성 실패: {name}")
         self.current = (name, path, time.monotonic())
@@ -245,7 +277,7 @@ class ShotRunner:
             unreal.unregister_slate_post_tick_callback(self.handle)
             self.handle = None
         self.result["frames_total_s"] = round(time.monotonic() - self.start, 1)
-        dc.write_result("shot", self.result)
+        dc.write_result("capture", self.result)
         unreal.EditorPythonScripting.set_keep_python_script_alive(False)
         dc.quit_editor()
 
