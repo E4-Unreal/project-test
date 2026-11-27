@@ -481,7 +481,7 @@ class GhostRunner:
     - 올려다보기(바닥이 화면 밖): 천장 휘도 / 정면 사진 천장 띠 휘도 = lookup_ratio
     - 올려다본 채 좌우 회전 뒤 멈추고 GHOST_SERIES_FRAMES 마다 촬영 → 수렴 사진과의 차이 시계열, 90 % 수렴 프레임
     - 얼룩: 정면 천장·벽 띠, 올려다본 천장 띠의 shot_image.band_blotch. 판별 평균 프레임 시간(에디터 틱 간격, ms)
-    - 먼저 실시간 확인: 천장을 숨긴 직후와 GHOST_REALTIME_FRAMES 뒤 사진이 같으면 프레임 사이 누적이 없어 재현 불가로 끝냄
+    - 끝에 실시간 확인: 천장을 숨긴 직후와 GHOST_REALTIME_FRAMES 뒤 사진이 같으면 프레임 사이 누적이 없어 재현 불가 표시
     - 비교 판의 콘솔 변수는 그 판 동안만 바꾸고 되돌림(프로젝트 설정 불변), 확장성도 시작 전 값으로 복원
     """
 
@@ -570,26 +570,6 @@ class GhostRunner:
         )
         self._set_view(*self.pose_a)
         yield GHOST_SETTLE_FRAMES
-        # 실시간 확인(양성 대조): 큰 조명 변화 뒤 프레임이 쌓여 사진이 달라지는지
-        self._set_ceilings(False)
-        r0 = yield from self._shot("realtime_0")
-        yield GHOST_REALTIME_FRAMES
-        r1 = yield from self._shot("realtime_1")
-        self._set_ceilings(True)
-        rt = shot_image.mean_abs_diff(r0, r1)
-        gt["realtime"] = {
-            "diff": round(rt, 2),
-            "min": GHOST_REALTIME_MIN,
-            "ok": rt >= GHOST_REALTIME_MIN,
-        }
-        if rt < GHOST_REALTIME_MIN:
-            gt["reproducible"] = False
-            gt["why"] = (
-                "프레임 사이 렌더 누적 없음(뷰포트 실시간 아님 또는 히스토리 초기화): "
-                "무인 촬영으로 재현 불가"
-            )
-            return
-        gt["reproducible"] = True
         table = gt.setdefault("variants", {})
         (ax, ay, az), rot = self.pose_a
         (bx, by, bz), _ = self.pose_b
@@ -641,6 +621,26 @@ class GhostRunner:
                 "diff": round(shot_image.mean_abs_diff(moving, still), 2),
                 "noise": round(shot_image.mean_abs_diff(still, still2), 2),
             }
+        # 실시간 확인(양성 대조): 큰 조명 변화 뒤 프레임이 쌓여 사진이 달라지는지.
+        # 천장을 숨기면 햇빛이 든 Lumen 상태가 600 프레임 넘게 남아 다음 측정을 오염시키므로 맨 끝에 함
+        self._set_view(*self.pose_a)
+        self._set_ceilings(False)
+        r0 = yield from self._shot("realtime_0")
+        yield GHOST_REALTIME_FRAMES
+        r1 = yield from self._shot("realtime_1")
+        self._set_ceilings(True)
+        rt = shot_image.mean_abs_diff(r0, r1)
+        gt["realtime"] = {
+            "diff": round(rt, 2),
+            "min": GHOST_REALTIME_MIN,
+            "ok": rt >= GHOST_REALTIME_MIN,
+        }
+        gt["reproducible"] = rt >= GHOST_REALTIME_MIN
+        if not gt["reproducible"]:
+            gt["why"] = (
+                "프레임 사이 렌더 누적 없음(뷰포트 실시간 아님 또는 히스토리 초기화): "
+                "무인 촬영으로 재현 불가, 비교 판 값은 믿을 수 없음"
+            )
 
     def _lookup(self, name: str, rot):
         """올려다보기 수렴 사진 → 좌우 회전 → 멈춘 뒤 시계열 → 지표"""
