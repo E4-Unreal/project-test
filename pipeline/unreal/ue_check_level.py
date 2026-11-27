@@ -270,6 +270,28 @@ def check_open_directions(model, expect: dict, actors: dict, failures: list) -> 
     return out
 
 
+def check_default_maps(paths, failures: list) -> dict:
+    """DefaultEngine.ini 의 GameDefaultMap·EditorStartupMap 이 있는 맵인지(이 공간 맵이면 메인 맵 검사로 열림 확인)"""
+    ini = os.path.join(unreal.Paths.project_config_dir(), "DefaultEngine.ini")
+    out = {}
+    with open(ini, encoding="utf-8-sig") as f:
+        for line in f:
+            key, _, value = line.strip().partition("=")
+            if key in ("GameDefaultMap", "EditorStartupMap"):
+                pkg = value.split(".")[0]
+                exists = unreal.EditorAssetLibrary.does_asset_exist(pkg)
+                out[key] = {
+                    "map": pkg,
+                    "exists": exists,
+                    "this_space": pkg == paths.map_path,
+                }
+                if not exists:
+                    failures.append(
+                        f"{key} {pkg} 맵 없음(Test/Config/DefaultEngine.ini)"
+                    )
+    return out
+
+
 def check_li_level(model, paths, expect: dict, result: dict, failures: list) -> None:
     """LI 레벨 검사(레벨을 연 뒤 몇 틱 지나 메시 물리 상태가 생긴 다음 호출)"""
     actors = check_actors(model, paths, failures)
@@ -347,6 +369,7 @@ class CheckRunner:
             self.failures.append(
                 f"LI 안 공간 액터 {n_space} ≠ 배치 {len(self.model.placements)}"
             )
+        self.result["default_maps"] = check_default_maps(self.paths, self.failures)
         # 열림 방향은 로드된 LI 액터를 움직여 보고 저장하지 않음(LI 레벨을 더럽히지 않게 메인 맵에서)
         actors = {a.get_actor_label(): a for a in uc.space_actors(self.paths.space_id)}
         self.result["open_directions"] = check_open_directions(

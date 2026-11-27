@@ -81,14 +81,13 @@ Intermediate/
 # Cache files for the editor to use
 DerivedDataCache/
 
-# dt-space 생성물·내려받은 라이브러리(원본은 floorplans/dt-space.yaml, 다시 만드는 법은 floorplans/README.md)
-Test/SourceArt/DTSpace/Export/
-Test/SourceArt/DTSpace/.pylib/
+# 블렌더 저장 백업
 *.blend1
 
 # 에디터 Python 캐시
 __pycache__/
 
 # 공간 파이프라인 생성물·내려받은 라이브러리(원본은 spaces/<id>/*.yaml, 다시 만드는 법은 pipeline/README.md)
+# 위 Build/ 가 대소문자 무시로 이미 막지만 의도를 밝히려고 따로 둔다
 /build/
 pipeline/.pylib/
