@@ -31,6 +31,7 @@ uv run --script pipeline/run_space.py <id> setup          # 처음 한 번: 블�
 uv run --script pipeline/run_space.py <id> all            # parts → level → check → capture
 uv run --script pipeline/run_space.py <id> ghost [--ghost-variants current,fxaa]   # 카메라 이동 잔상 진단(all 에 없음)
 uv run --script pipeline/run_space.py <id> perf [--perf-variants current,sp67]     # 게임 모드 FPS·GPU 패스 측정(all 에 없음)
+uv run --script pipeline/run_space.py <id> bench [--bench-res 1920x1080,1280x720] # 게임 창 회전 재생: 구간별 FPS·창 사진(all 에 없음)
 uv run --script pipeline/run_space.py <id> {parts|level|check|capture} \
   [--blender EXE] [--editor EXE] [--project .uproject] [--scalability 0,1,2,3,4] [--rebuild-shared] [--timeout s]
 uvx --with pyyaml==6.0.3 --with psutil pytest -q pipeline/tests   # 공간마다 expect.yaml 로 매개변수화
@@ -116,6 +117,12 @@ uvx --with pyyaml==6.0.3 --with psutil pytest -q pipeline/tests   # 공간마다
   준다. 명령줄 `-csvCaptureFrames` 는 UE 5.7 에서 RHI 초기화 전 레이 트레이싱 확인 어서션으로 바로 죽어 맵 로드 뒤 콘솔로
   시작한다. 2026-11-28 측정(780M): 현재 31.4 FPS, 가장 큰 패스 Lights 18 ms(RectLight 9개 셰이딩·그림자),
   레이 트레이싱 전체 끔은 차이 없음.
+- `bench` 비교: 메인 맵 사본(`Bench/L_<Asset>_Bench`, 저장소에 안 넣음)에 자동 재생 카메라 시퀀스(예열 20 s → 정면 정지
+  → 좌우 90° 회전 → 멈춤 → 올려다보기 → 올려다본 채 회전 → 멈춤)를 두고 실제 게임 창에서 재생한다. 구간별 FPS(평균·최저)와
+  구간 가운데·끝의 창 화면 사진(OS 화면 캡처)을 남긴다. 무비 캡처(AutomatedLevelSequenceCapture)는 고정 시간 간격에 GPU 가
+  2 배 넘게 들고 사진에 색 점이 찍혀 쓰지 않는다. 시퀀스 카메라라 기본 폰(구)이 화면에 보인다(측정 전용).
+- 기본 내부 해상도: 1080p 창은 엔진 기본(디스플레이 해상도 기준)으로 약 75 % 로 그리고 720p 는 100 % 로 그린다
+  (기본 패스 GPU 시간으로 추정). 그래서 1080p 에서 `r.ScreenPercentage 75` 는 바뀌는 게 없다.
 - `ghost` 진단: 수평 이동과 올려다본 채 좌우 회전을 찍어 멈춘 직후·수렴 뒤 차이, 올려다본 천장 휘도, 얼룩 지표를 낸다.
   판끼리 Lumen 상태가 남으므로(천장 숨김 뒤 햇빛 든 상태가 600 프레임 넘게 남았다) 판 비교는 `--ghost-variants` 로 판마다
   따로 실행한다. 프레임 시간(`frame_ms`)은 에디터 틱 간격이라 FPS 상한에 걸려 렌더 비용 비교에 쓸 수 없다.
