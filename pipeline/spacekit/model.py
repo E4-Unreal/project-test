@@ -17,6 +17,7 @@ from .floorplan import (
     load_floorplan,
     read_rooms,
 )
+from .open_pose import Pose, door_open_yaw, sash_open
 from .scene import Capture, SpaceConfig
 
 AUTO_EYE_INSET = 0.4  # 자동 시점: 윤곽 모서리 안쪽 거리(m)
@@ -38,6 +39,7 @@ class Placement:
     folder: str
     movable: bool = False
     light: dict = field(default_factory=dict)
+    open: Pose | None = None  # 열린 자세(닫힌 자세에 더하는 증분), 문짝·창짝만
 
 
 @dataclass(frozen=True)
@@ -125,7 +127,18 @@ def build_model(space_dir: Path) -> Model:
     parts: dict[str, P.Part] = {}
     placements: list[Placement] = []
 
-    def put(label, ident, kind, mesh, src, angle, folder, movable=False, light=None):
+    def put(
+        label,
+        ident,
+        kind,
+        mesh,
+        src,
+        angle,
+        folder,
+        movable=False,
+        light=None,
+        open_pose=None,
+    ):
         placements.append(
             Placement(
                 label,
@@ -137,6 +150,7 @@ def build_model(space_dir: Path) -> Model:
                 folder,
                 movable,
                 light or {},
+                open_pose,
             )
         )
 
@@ -218,7 +232,10 @@ def build_model(space_dir: Path) -> Model:
                 _add_part(parts, P.Part(lname, "door_leaf", boxes, "box"))
                 loc = _place(origin, a, (hinge_x, 0, 0))
                 label = f"Door_{o.ident}_Leaf{side}"
-                put(label, o.ident, "door_leaf", lname, loc, a, folder, movable=True)
+                pose = Pose(yaw=door_open_yaw(o, side))
+                put(
+                    label, o.ident, "door_leaf", lname, loc, a, folder, True, None, pose
+                )
         else:
             folder = f"{room_folder}/Windows/{o.ident}"
             slot = P.SLOT_FRAME_DARK if wall.exterior else P.SLOT_FRAME_WHITE
@@ -242,7 +259,19 @@ def build_model(space_dir: Path) -> Model:
                 _add_part(parts, P.Part(sname, "window_sash", boxes, "box"))
                 loc = _place(origin, a, P.sash_pivot(o, cell))
                 label = f"Window_{o.ident}_Sash_{cell.row}{cell.col}"
-                put(label, o.ident, "window_sash", sname, loc, a, folder, movable=True)
+                pose = sash_open(o, cell, wall, rooms[o.room])
+                put(
+                    label,
+                    o.ident,
+                    "window_sash",
+                    sname,
+                    loc,
+                    a,
+                    folder,
+                    True,
+                    None,
+                    pose,
+                )
 
     size = config.light_size
     lit = {rid: rc.grid for rid, rc in config.rooms.items() if rc.grid}

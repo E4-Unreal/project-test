@@ -8,7 +8,7 @@ import yaml
 
 PIPELINE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PIPELINE))
-from spacekit import coords, floorplan, parts, scene
+from spacekit import coords, floorplan, open_pose, parts, scene
 from spacekit.model import build_model
 
 SPACES = PIPELINE.parent / "spaces"
@@ -298,3 +298,46 @@ def test_survey_matches_floorplan():
     assert model.walls["W5"].point(d1.along0)[0] == pytest.approx(
         m["D1_start_x"]["value"], abs=TOL
     )
+
+
+# --- 문·창 열림 방향 ------------------------------------------------------------------
+def test_door_open_side(case):
+    # 문짝 자유단 벡터(L 은 벽 진행 방향, R 은 반대)를 열린 자세만큼 돌린 방위. 언리얼 yaw 는 원본 반시계의 반대 부호
+    model, expect = case
+    for oid, side in expect.get("open_side", {}).items():
+        d = model.walls[model.openings[oid].wall].direction
+        for leaf, sign in (("L", 1), ("R", -1)):
+            p = _placement(model, f"Door_{oid}_Leaf{leaf}")
+            free = coords.rotate((d[0] * sign, d[1] * sign), -p.open.yaw)
+            assert open_pose.compass(free) == side, f"{oid} Leaf{leaf}"
+
+
+def test_d1_leaf_yaw():
+    # 계획 기준값: D1 은 LeafL −90, LeafR +90(언리얼)
+    model = build_model(DT)
+    assert _placement(model, "Door_D1_LeafL").open.yaw == -90.0
+    assert _placement(model, "Door_D1_LeafR").open.yaw == 90.0
+
+
+def test_window_top_hung_out_side(case):
+    # 언리얼 +roll 이면 창짝 아래 가장자리가 원본 왼쪽 법선 쪽(FRotationMatrix: 로컬 +Z → +Y, FBX 로컬 y 반전)
+    model, expect = case
+    for oid, side in expect.get("window_out_side", {}).items():
+        nx, ny = model.walls[model.openings[oid].wall].left_normal
+        sashes = [
+            p
+            for p in model.placements
+            if p.kind == "window_sash" and p.ident == oid and p.open.roll
+        ]
+        assert sashes, oid
+        for p in sashes:
+            s = 1 if p.open.roll > 0 else -1
+            assert open_pose.compass((nx * s, ny * s)) == side, p.label
+
+
+def test_single_swing_rejected(tmp_path):
+    def single(plan):
+        plan["levels"][0]["openings"][0]["swing"] = "left"
+
+    with pytest.raises(ValueError, match="쌍여닫이만 지원"):
+        build_model(_copy_space(tmp_path, plan_edit=single))

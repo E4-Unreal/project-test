@@ -209,6 +209,54 @@ def check_traces(expect: dict, failures: list) -> dict:
     return out
 
 
+DOOR_MIN_SPREAD_CM = 50.0  # 연 문짝이 경첩에서 기대 방위로 뻗어야 하는 최소 거리
+DOOR_MAX_BACK_CM = 3.0
+SASH_MIN_PUSH_CM = 5.0  # 연 위걸이 창짝이 바깥쪽으로 더 나가야 하는 최소 거리
+
+
+def check_open_directions(model, expect: dict, actors: dict, failures: list) -> dict:
+    """문짝·위걸이 창짝을 실제로 열어(저장 안 함) 경계가 기대 방위로 나가는지, 확인 뒤 되돌림"""
+    out = {}
+    for oid, side in (expect.get("open_side") or {}).items():
+        for p in model.placements:
+            if p.kind != "door_leaf" or p.ident != oid:
+                continue
+            a = actors.get(p.label)
+            if a is None:
+                failures.append(f"열림 검사 액터 없음 {p.label}")
+                continue
+            loc = a.get_actor_location()
+            pivot = [loc.x, loc.y, loc.z]
+            uc.apply_pose(a, p.open, 1.0)
+            fwd, back = spread_along(actor_bounds(a), pivot, UE_DIR[side])
+            uc.apply_pose(a, p.open, -1.0)
+            out[f"{p.label}.open_{side}_cm"] = [round(fwd, 1), round(back, 1)]
+            if fwd < DOOR_MIN_SPREAD_CM or back > DOOR_MAX_BACK_CM:
+                failures.append(
+                    f"{p.label} 열림 방향이 {side} 아님: 앞 {fwd:.1f} cm, 뒤 {back:.1f} cm"
+                )
+    for oid, side in (expect.get("window_out_side") or {}).items():
+        for p in model.placements:
+            if p.kind != "window_sash" or p.ident != oid or not p.open.roll:
+                continue
+            a = actors.get(p.label)
+            if a is None:
+                failures.append(f"열림 검사 액터 없음 {p.label}")
+                continue
+            loc = a.get_actor_location()
+            pivot = [loc.x, loc.y, loc.z]
+            before, _ = spread_along(actor_bounds(a), pivot, UE_DIR[side])
+            uc.apply_pose(a, p.open, 1.0)
+            after, _ = spread_along(actor_bounds(a), pivot, UE_DIR[side])
+            uc.apply_pose(a, p.open, -1.0)
+            out[f"{p.label}.out_{side}_cm"] = round(after - before, 1)
+            if after - before < SASH_MIN_PUSH_CM:
+                failures.append(
+                    f"{p.label} 아래 가장자리가 {side} 로 나가지 않음: {after - before:.1f} cm"
+                )
+    return out
+
+
 def check_li_level(model, paths, expect: dict, result: dict, failures: list) -> None:
     """LI 레벨 검사(레벨을 연 뒤 몇 틱 지나 메시 물리 상태가 생긴 다음 호출)"""
     actors = check_actors(model, paths, failures)
@@ -286,6 +334,11 @@ class CheckRunner:
             self.failures.append(
                 f"LI 안 공간 액터 {n_space} ≠ 배치 {len(self.model.placements)}"
             )
+        # 열림 방향은 로드된 LI 액터를 움직여 보고 저장하지 않음(LI 레벨을 더럽히지 않게 메인 맵에서)
+        actors = {a.get_actor_label(): a for a in uc.space_actors(self.paths.space_id)}
+        self.result["open_directions"] = check_open_directions(
+            self.model, self.expect, actors, self.failures
+        )
         finish(self.result, self.failures, self)
 
 

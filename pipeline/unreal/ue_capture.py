@@ -29,13 +29,6 @@ TOP_FOV = 30.0
 CEILING_BAND = 0.12  # 실내 사진 위쪽 12 % 띠 = 천장
 CEILING_MIN_LUMA = 60.0  # 0~255, 이보다 어두우면 천장 검게 나옴으로 판정(가정 임계값)
 SCALABILITY = (3,)
-# 열림 미리보기 자세(3단계에서 open_pose 로 대체): 라벨 → (yaw 더함, roll 더함)
-OPEN_POSE = {
-    "Door_D1_LeafL": (90.0, 0.0),
-    "Door_D1_LeafR": (-90.0, 0.0),
-    "Window_N2_Sash_00": (0.0, 25.0),
-    "Window_N2_Sash_01": (0.0, 25.0),
-}
 
 
 def png_band_luma(path: str, band: float) -> float:
@@ -226,6 +219,7 @@ class ShotRunner:
             self.result["ok"] = (
                 all(s.get("ok") for s in shots)
                 and len(self.result["shots"]) == self.planned
+                and all(self.result.get("open_pose_applied", {}).values())
             )
             self._end()
         except Exception:  # noqa: BLE001 — 에디터 안 최상위: 어떤 실패든 결과 JSON 에 남기고 종료
@@ -233,23 +227,14 @@ class ShotRunner:
             self._end()
 
     def _set_open_pose(self, opened: bool) -> dict:
+        """모든 문짝·창짝을 모델의 열린 자세로(opened=False 면 되돌림)"""
         applied = {}
         sign = 1.0 if opened else -1.0
-        for label, (dyaw, droll) in OPEN_POSE.items():
-            a = self.actors.get(label)
-            if a is None:
-                applied[label] = False
+        for p in self.model.placements:
+            if p.open is None:
                 continue
-            base = a.get_actor_rotation()
-            want = unreal.Rotator(
-                roll=base.roll + sign * droll,
-                pitch=base.pitch,
-                yaw=base.yaw + sign * dyaw,
-            )
-            a.set_actor_rotation(want, False)
-            got = a.get_actor_rotation()
-            yaw_ok = abs(((got.yaw - want.yaw) + 180) % 360 - 180) < 0.1
-            applied[label] = yaw_ok and abs(got.roll - want.roll) < 0.1
+            a = self.actors.get(p.label)
+            applied[p.label] = a is not None and uc.apply_pose(a, p.open, sign)
         return applied
 
     def _start_next(self) -> None:

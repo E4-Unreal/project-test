@@ -150,3 +150,23 @@ def open_level(path: str) -> None:
     les = unreal.get_editor_subsystem(unreal.LevelEditorSubsystem)
     if not les.load_level(path):
         raise RuntimeError(f"맵 열기 실패: {path}")
+
+
+def apply_pose(actor, pose, sign: float = 1.0) -> bool:
+    """열린 자세 증분 적용(sign=-1 이면 되돌림, 저장하지 않음). 적용 확인 결과"""
+    rot = actor.get_actor_rotation()
+    want = unreal.Rotator(
+        roll=rot.roll + sign * pose.roll,
+        pitch=rot.pitch,
+        yaw=rot.yaw + sign * pose.yaw,
+    )
+    actor.set_actor_rotation(want, False)
+    if any(pose.offset):
+        loc = actor.get_actor_location()
+        dx, dy, dz = (sign * v for v in pose.offset)
+        actor.set_actor_location(
+            unreal.Vector(loc.x + dx, loc.y + dy, loc.z + dz), False, False
+        )
+    got = actor.get_actor_rotation()
+    yaw_ok = abs(((got.yaw - want.yaw) + 180) % 360 - 180) < 0.1
+    return yaw_ok and abs(got.roll - want.roll) < 0.1

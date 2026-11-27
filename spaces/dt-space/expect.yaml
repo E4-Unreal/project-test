@@ -78,3 +78,8 @@ traces_m:
   - {name: window_N3_fixed, start: [2.8, 0.6, 1.4], end: [2.8, -0.6, 1.4], expect: Window_N3_Frame}  # 아래 고정 칸(1.05~1.70)
   - {name: window_N3_sliding, start: [2.3, 0.6, 2.2], end: [2.3, -0.6, 2.2], expect: Window_N3_Sash_10}  # 위 미닫이 서쪽 칸
   - {name: ceiling_R02, start: [3.0, 3.54, 2.5], end: [3.0, 3.54, 3.2], expect: Ceiling_R02}
+
+# 문 열림 방위(1차 평면도·swing double-left: D1 은 북쪽 모니터링룸으로, D2·D3 은 남쪽 모니터링룸 안쪽으로)
+open_side: {D1: north, D2: south, D3: south}
+# 위걸이 창짝의 아래 가장자리가 열려 나가는 방위(방 바깥쪽: 서쪽 외벽 W4 의 창은 서쪽)
+window_out_side: {N1: west, N2: west}
