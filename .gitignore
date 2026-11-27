@@ -80,3 +80,11 @@ Intermediate/
 
 # Cache files for the editor to use
 DerivedDataCache/
+
+# dt-space 생성물·내려받은 라이브러리(원본은 floorplans/dt-space.yaml, 다시 만드는 법은 floorplans/README.md)
+Test/SourceArt/DTSpace/Export/
+Test/SourceArt/DTSpace/.pylib/
+*.blend1
+
+# 에디터 Python 캐시
+__pycache__/
