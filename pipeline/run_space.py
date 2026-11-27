@@ -9,6 +9,7 @@
 - ghost: 카메라 이동 잔상 진단 촬영(all 에 들지 않음, 결과 results/ghost.json)
 - 입력: spaces/<id>/{floorplan,scene,expect}.yaml, 생성물: build/<id>/(parts.blend, fbx/, results/, shots/, logs/)
 - 에디터·블렌더 종료 코드는 판정에 쓰지 않음(언리얼 139 등). 단계 시작 전 결과 JSON 삭제, nonce 대조
+- 언리얼 단계는 에디터 로그의 재질 사용 플래그(bUsedWith…) 경고가 1건이라도 있으면 실패, 그 밖의 Warning·Error 줄 수는 요약
 - 증분 실행 없음(사용자 결정: 최적화는 나중)
 """
 
@@ -19,6 +20,7 @@ import glob
 import json
 import logging
 import os
+import re
 import subprocess
 import sys
 import time
@@ -46,6 +48,11 @@ EDITOR_GLOBS = (
     "C:/Program Files/Epic Games/UE_*/Engine/Binaries/Win64/UnrealEditor.exe",
 )
 CREATE_NO_WINDOW = 0x08000000
+# 재질 사용 플래그 빠짐 경고: "MapCheck: Warning: … 머티리얼에 bUsedWithNanite 사용 플래그가 빠져 있었습니다"
+# (에디터 언어에 따라 문구 다름). 같은 이름이 든 "LogMaterial: Display: … needed to have new flag set" 은
+# 플래그를 켤 때(스크립트의 set_material_usage 포함) 늘 나오는 안내라 세지 않음
+USAGE_FLAG_RE = re.compile(r"(?<!\w)bUsedWith\w+")
+USAGE_FLAG_WORDS = ("flag", "플래그")
 
 log = logging.getLogger("run_space")
 
@@ -100,6 +107,29 @@ def summarize(step: str, result: dict | None) -> dict:
             for k, v in result.get("shots", {}).items()
         }
     return out
+
+
+def scan_editor_log(text: str) -> dict:
+    """에디터 로그 → 재질 사용 플래그 경고 줄 수·예시, Warning·Error 줄 수"""
+    usage, warnings, errors = [], 0, 0
+    for line in text.splitlines():
+        if "Warning:" in line:
+            warnings += 1
+        if "Error:" in line:
+            errors += 1
+        severe = "Warning:" in line or "Error:" in line
+        if (
+            severe
+            and USAGE_FLAG_RE.search(line)
+            and any(w in line for w in USAGE_FLAG_WORDS)
+        ):
+            usage.append(line.strip()[:300])
+    return {
+        "usage_flag": len(usage),
+        "usage_flag_lines": usage[:5],
+        "warnings": warnings,
+        "errors": errors,
+    }
 
 
 def parse_scalability(text: str) -> list[int]:
@@ -264,12 +294,25 @@ def run_step(
     code = run_process(cmd, env, log_path, args.timeout)
     result = read_json(result_path)
     ok, why = judge(result, nonce)
+    editor_log = None
+    if step in UE_STEPS:
+        abslog = build_dir / "logs" / f"{step}-editor.log"
+        if abslog.is_file():
+            editor_log = scan_editor_log(
+                abslog.read_text(encoding="utf-8", errors="replace")
+            )
+            if ok and editor_log["usage_flag"]:
+                ok, why = False, f"재질 사용 플래그 경고 {editor_log['usage_flag']}건"
+        elif ok:
+            ok, why = False, f"에디터 로그 없음: {abslog}"
     out = {
         "ok": ok,
         "s": round(time.perf_counter() - t0, 1),
         "exit_code": code,
         "result": str(result_path),
     }
+    if editor_log is not None:
+        out["editor_log"] = editor_log
     if why:
         out["why"] = why
         out["log"] = str(log_path)

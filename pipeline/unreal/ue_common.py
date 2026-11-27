@@ -27,6 +27,7 @@ from spacekit.model import build_model
 
 SPACES_ROOT = "/Game/Spaces"
 SHARED_MAT_DIR = f"{SPACES_ROOT}/Shared/Materials"
+MASTER_MATERIAL = "M_Space_Master"
 SPACE_TAG = "Space:"
 ELEM_TAG = "Space.Elem:"
 KIND_TAG = "Space.Kind:"

@@ -1,8 +1,8 @@
 """공간 레벨 검사(에디터 Python).
 
 1단계(LI 레벨을 직접 열고 동기): 배치 목록과 액터 1:1(라벨·메시·위치 1 mm·yaw·폴더·scale 1), 메시 경계·Nanite·충돌,
-   expect.yaml 의 독립 기준(액터 경계, 피벗, 옆열림 펼침 방위, 트레이스)
-2단계(메인 맵, 틱 대기): LI 액터 1개·world_asset·로드됨·LI 안 공간 액터 수 = 배치 수
+   조명 Movable, 공용 마스터 재질 Nanite 사용 플래그, expect.yaml 의 독립 기준(액터 경계, 피벗, 옆열림 펼침 방위, 트레이스)
+2단계(메인 맵, 틱 대기): LI 액터 1개·world_asset·로드됨·LI 안 공간 액터 수 = 배치 수, 해·하늘광 Movable
 - 이 공간의 새 맵(/Game/Spaces/<AssetName>)만 열고 Space:<id> 태그로 세므로 다른 콘텐츠의 액터는 섞이지 않음
 - 결과: SPACE_BUILD_DIR/results/check.json. ok 는 failures 가 비었을 때만 true
 """
@@ -18,6 +18,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import ue_common as uc
 
 P = uc.P
+MASTER = uc.MASTER_MATERIAL
 TOL_CM = 0.1  # 1 mm
 TRACE_PROFILE = "Pawn"
 LOAD_TIMEOUT_S = 120.0
@@ -112,6 +113,10 @@ def check_actors(model, paths, failures: list) -> dict:
             failures.append(f"{lbl} scale {scale} ≠ 1")
         if str(a.get_folder_path()) != p.folder:
             failures.append(f"{lbl} 폴더 {a.get_folder_path()} ≠ {p.folder}")
+        if p.kind == "rect_light":
+            mob = a.rect_light_component.mobility
+            if mob != unreal.ComponentMobility.MOVABLE:
+                failures.append(f"{lbl} mobility {mob} ≠ Movable")
         if p.mesh:
             mesh = a.static_mesh_component.static_mesh
             if mesh is None or mesh.get_name() != p.mesh:
@@ -169,6 +174,38 @@ def check_meshes(model, paths, failures: list) -> dict:
             "trace_flag": str(flag),
         }
     return info
+
+
+def check_master_material(failures: list) -> dict:
+    """공용 마스터 재질(이 프로세스에서 디스크로부터 읽은 값)의 Nanite 사용 플래그"""
+    path = f"{uc.SHARED_MAT_DIR}/{MASTER}"
+    master = unreal.EditorAssetLibrary.load_asset(path)
+    if master is None:
+        failures.append(f"마스터 재질 없음 {path}")
+        return {}
+    used = bool(master.get_editor_property("used_with_nanite"))
+    if not used:
+        failures.append(f"{path} used_with_nanite 거짓")
+    return {"path": path, "used_with_nanite": used}
+
+
+ENV_LIGHTS = ("Sun", "SkyLight")
+
+
+def check_env_lights(failures: list) -> dict:
+    """메인 맵 해·하늘광 mobility(Lumen 동적 조명)"""
+    out = {}
+    by_label = uc.actors_by_label()
+    for lbl in ENV_LIGHTS:
+        acts = by_label.get(lbl, [])
+        if len(acts) != 1:
+            failures.append(f"메인 맵 {lbl} 액터 수 {len(acts)}(기대 1)")
+            continue
+        mob = acts[0].light_component.mobility
+        out[lbl] = str(mob)
+        if mob != unreal.ComponentMobility.MOVABLE:
+            failures.append(f"{lbl} mobility {mob} ≠ Movable")
+    return out
 
 
 def check_independent(expect: dict, actors: dict, failures: list) -> dict:
@@ -297,6 +334,7 @@ def check_li_level(model, paths, expect: dict, result: dict, failures: list) -> 
     actors = check_actors(model, paths, failures)
     result["actors_matched"] = len(actors)
     result["meshes"] = check_meshes(model, paths, failures)
+    result["master_material"] = check_master_material(failures)
     result["independent"] = check_independent(expect, actors, failures)
     result["traces"] = check_traces(expect, failures)
 
@@ -370,6 +408,7 @@ class CheckRunner:
                 f"LI 안 공간 액터 {n_space} ≠ 배치 {len(self.model.placements)}"
             )
         self.result["default_maps"] = check_default_maps(self.paths, self.failures)
+        self.result["env_lights"] = check_env_lights(self.failures)
         # 열림 방향은 로드된 LI 액터를 움직여 보고 저장하지 않음(LI 레벨을 더럽히지 않게 메인 맵에서)
         actors = {a.get_actor_label(): a for a in uc.space_actors(self.paths.space_id)}
         self.result["open_directions"] = check_open_directions(

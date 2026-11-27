@@ -53,3 +53,27 @@ def test_summarize_ghost_keeps_metrics():
     gt = {"realtime": {"diff": 3.4}, "variants": {"current": {"diff": 2.0}}}
     out = run_space.summarize("ghost", {"ghost_test": gt, "scalability_restored": True})
     assert out["ghost_test"] == gt and out["scalability_restored"] is True
+
+
+# 수정 전 dt-space 에디터 로그에서 옮긴 실제 줄(양성 대조)
+LOG_USAGE_LINES = (
+    "[2026.11.27-02.22.52:703][  0]LogMaterial: Display: Material "
+    "/Game/Spaces/Shared/Materials/M_Space_Master.M_Space_Master needed to have new flag set "
+    "bUsedWithNanite !\n"
+    "[2026.11.27-02.22.52:711][  0]MapCheck: Warning: M_Space_Master "
+    "/Game/Spaces/Shared/Materials/M_Space_Master.M_Space_Master 머티리얼에 bUsedWithNanite "
+    "사용 플래그가 빠져 있었습니다. 머티리얼 에셋이 재저장되지 않은 경우\n"
+)
+
+
+def test_scan_editor_log_finds_usage_flag_lines():
+    got = run_space.scan_editor_log(LOG_USAGE_LINES + "LogTemp: Error: x\n")
+    assert got["usage_flag"] == 1  # MapCheck 경고만, LogMaterial Display 안내는 제외
+    assert got["warnings"] == 1 and got["errors"] == 1
+
+
+def test_scan_editor_log_ignores_other_lines():
+    text = (
+        "LogInit: Warning: bUsedWithNanite mentioned without the f-word\nLogTemp: ok\n"
+    )
+    assert run_space.scan_editor_log(text)["usage_flag"] == 0

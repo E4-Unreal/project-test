@@ -9,6 +9,7 @@
 import os
 import sys
 import time
+from pathlib import Path
 
 import unreal
 
@@ -16,7 +17,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import ue_common as uc
 
 P = uc.P
-MASTER = "M_Space_Master"
+MASTER = uc.MASTER_MATERIAL
 GLASS = "M_Space_Glass"
 # 재질 칸 → (기본색, metallic, roughness, 발광색). 인스턴스 이름은 MI_Space_<칸>
 MI_SPECS = {
@@ -117,8 +118,41 @@ def _create_master(at, mel):
             )
             expr.set_editor_property("default_value", default)
         mel.connect_material_property(expr, "", prop)
+    ensure_nanite_usage(master, mel)
     mel.recompile_material(master)
     return master
+
+
+NANITE_FLAG_NAME = b"bUsedWithNanite"
+
+
+def asset_file(asset):
+    """에셋 패키지의 .uasset 파일 경로"""
+    pkg = asset.get_path_name().split(".")[0]
+    rel = pkg.removeprefix("/Game/")
+    return Path(unreal.Paths.project_content_dir()) / f"{rel}.uasset"
+
+
+def disk_has_nanite_usage(path) -> bool:
+    """디스크 .uasset 에 Nanite 사용 플래그가 저장됐는지(태그 속성은 기본값 false 면 이름 자체가 안 실림)"""
+    return Path(path).is_file() and NANITE_FLAG_NAME in Path(path).read_bytes()
+
+
+def ensure_nanite_usage(master, mel) -> str | None:
+    """마스터에 Nanite 사용 플래그 켜기(빠지면 새 에디터 프로세스마다 경고·자동 수정). 켠 경우 쓴 API 이름"""
+    if master.get_editor_property("used_with_nanite"):
+        return None
+    usage = getattr(unreal.MaterialUsage, "MATUSAGE_NANITE", None)
+    if hasattr(mel, "set_material_usage") and usage is not None:
+        mel.set_material_usage(master, usage)
+        api = "MaterialEditingLibrary.set_material_usage"
+    else:
+        master.set_editor_property("used_with_nanite", True)
+        api = "set_editor_property(used_with_nanite)"
+    mel.recompile_material(master)
+    if not master.get_editor_property("used_with_nanite"):
+        raise RuntimeError(f"{MASTER} Nanite 사용 플래그 켜기 실패({api})")
+    return api
 
 
 def _create_glass(at, mel):
@@ -152,7 +186,11 @@ def _create_glass(at, mel):
 
 
 def ensure_shared_materials(rebuild: bool) -> tuple[dict, dict]:
-    """칸 → 재질. 에셋마다 있으면 그대로, 없으면 만듦(rebuild 면 폴더째 다시)"""
+    """칸 → 재질. 에셋마다 있으면 그대로, 없으면 만듦(rebuild 면 폴더째 다시).
+
+    - 예외: 이미 있는 마스터에 필수 사용 플래그(Nanite)가 빠졌으면 플래그만 켜고 저장(upgraded)
+    - 유리 재질은 Nanite 아닌 메시에만 붙어 플래그 불필요
+    """
     eal = unreal.EditorAssetLibrary
     at = unreal.AssetToolsHelpers.get_asset_tools()
     mel = unreal.MaterialEditingLibrary
@@ -160,7 +198,7 @@ def ensure_shared_materials(rebuild: bool) -> tuple[dict, dict]:
     if rebuild and exists and not eal.delete_directory(uc.SHARED_MAT_DIR):
         raise RuntimeError(f"{uc.SHARED_MAT_DIR} 삭제 실패")
     eal.make_directory(uc.SHARED_MAT_DIR)
-    created, kept = [], []
+    created, kept, upgraded = [], [], []
 
     def get(name: str, make):
         path = f"{uc.SHARED_MAT_DIR}/{name}"
@@ -171,6 +209,14 @@ def ensure_shared_materials(rebuild: bool) -> tuple[dict, dict]:
         return make(), True
 
     master, new_master = get(MASTER, lambda: _create_master(at, mel))
+    master_file = asset_file(master)
+    usage_api = ensure_nanite_usage(master, mel)
+    if not new_master and not disk_has_nanite_usage(master_file):
+        # 에디터가 시작 맵을 읽을 때 메모리에서만 플래그를 켜 두므로 메모리 값이 아니라 디스크로 판단
+        master.modify()
+        if not eal.save_loaded_asset(master, only_if_is_dirty=False):
+            raise RuntimeError(f"{MASTER} 저장 실패")
+        upgraded.append(MASTER)
     out = {}
     for slot, (color, metallic, rough, emissive) in MI_SPECS.items():
         name = mi_name(slot)
@@ -204,9 +250,23 @@ def ensure_shared_materials(rebuild: bool) -> tuple[dict, dict]:
             )  # 마스터만 새로 만든 경우 부모 다시 연결
         out[slot] = mi
     out[P.SLOT_GLASS], _ = get(GLASS, lambda: _create_glass(at, mel))
-    if created and not eal.save_directory(uc.SHARED_MAT_DIR, only_if_is_dirty=True):
+    if (created or upgraded) and not eal.save_directory(
+        uc.SHARED_MAT_DIR, only_if_is_dirty=True
+    ):
         raise RuntimeError(f"{uc.SHARED_MAT_DIR} 저장 실패")
-    return out, {"created": created, "kept": kept, "rebuild": rebuild}
+    if not disk_has_nanite_usage(master_file):
+        raise RuntimeError(
+            f"{MASTER} 디스크에 Nanite 사용 플래그 없음({master_file}): 저장 확인 실패"
+        )
+    return out, {
+        "created": created,
+        "kept": kept,
+        "upgraded": upgraded,
+        "rebuild": rebuild,
+        "master_used_with_nanite": bool(master.get_editor_property("used_with_nanite")),
+        "master_flag_on_disk": disk_has_nanite_usage(master_file),
+        "master_flag_api": usage_api,
+    }
 
 
 def apply_nanite(sms, mesh, enabled: bool) -> str:
@@ -298,6 +358,7 @@ def build_li_level(model, meshes: dict, paths: uc.SpacePaths) -> dict:
             rot = unreal.Rotator(roll=0.0, pitch=-90.0, yaw=0.0)
             actor = spawn(unreal.RectLight, p.label, loc, rot, p.folder)
             comp = actor.rect_light_component
+            comp.set_mobility(unreal.ComponentMobility.MOVABLE)  # Lumen: 굽는 조명 없음
             comp.set_editor_property("intensity_units", unreal.LightUnits.LUMENS)
             comp.set_editor_property("intensity", p.light["lumens"])
             comp.set_editor_property("source_width", p.light["width_cm"])
@@ -359,6 +420,7 @@ def build_main_map(model, paths: uc.SpacePaths, result: dict) -> None:
         sun_rot,
         "Environment",
     )
+    sun.light_component.set_mobility(unreal.ComponentMobility.MOVABLE)
     sun.light_component.set_editor_property("atmosphere_sun_light", True)
     sun.light_component.set_editor_property("intensity", cfg.sun_lux)
     sky = spawn(
@@ -368,6 +430,7 @@ def build_main_map(model, paths: uc.SpacePaths, result: dict) -> None:
         rot(0, 0, 0),
         "Environment",
     )
+    sky.light_component.set_mobility(unreal.ComponentMobility.MOVABLE)
     sky.light_component.set_editor_property("real_time_capture", True)
     spawn(
         unreal.SkyAtmosphere,
