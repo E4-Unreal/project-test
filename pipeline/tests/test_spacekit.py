@@ -369,3 +369,56 @@ def test_nanite_only_without_glass(case):
     model, _ = case
     for part in model.parts.values():
         assert part.nanite == (parts.SLOT_GLASS not in part.slots()), part.name
+
+
+# --- 막힌 천장·토글 그룹 ---------------------------------------------------------------
+def test_ceiling_is_closed_box(case):
+    model, _ = case
+    for p in model.placements:
+        if p.kind != "ceiling":
+            continue
+        part = model.parts[p.mesh]
+        for b in part.boxes:
+            assert (b.x1 - b.x0) * (b.y1 - b.y0) * (b.z1 - b.z0) > 0, part.name
+        bounds = part.bounds()
+        assert (bounds[2], bounds[5]) == pytest.approx((0.0, parts.CEILING_THICKNESS)), part.name
+    assert not hasattr(parts.Box, "plane_down")
+
+
+def test_box_rejects_flat():
+    with pytest.raises(ValueError, match="상자 크기"):
+        parts.Box(0, 0, 0, 1, 1, 0, parts.SLOT_CEILING)
+
+
+def test_group_assignment(case):
+    model, expect = case
+    want = expect["groups"]
+    ceilings = sorted(p.label for p in model.placements if "ceiling" in p.groups)
+    assert ceilings == sorted(want["ceiling"])
+    devices = [p for p in model.placements if "ceiling_devices" in p.groups]
+    assert len(devices) == want["ceiling_devices_count"]
+    assert {p.kind for p in devices} == {"led", "rect_light"}
+    for p in model.placements:
+        if p.kind not in ("ceiling", "led", "rect_light") and not p.attach_to:
+            assert p.groups == (), p.label
+
+
+def test_glass_inherits_body_groups():
+    from spacekit.model import Placement, _split_glass
+
+    glass = parts.Box(0, 0, 0, 1, 0.01, 1, parts.SLOT_GLASS)
+    body = parts.Box(0, 0, 0, 1, 0.1, 0.1, parts.SLOT_LED_HOUSING)
+    part = parts.Part("SM_X_Dev", "led", (body, glass), "none")
+    p = Placement(
+        "Dev_01",
+        "R1",
+        "led",
+        "SM_X_Dev",
+        (0, 0, 0),
+        0.0,
+        "L",
+        groups=("ceiling_devices",),
+    )
+    _, placements = _split_glass({part.name: part}, [p])
+    g = [q for q in placements if q.label == "Dev_01_Glass"]
+    assert len(g) == 1 and g[0].groups == ("ceiling_devices",)

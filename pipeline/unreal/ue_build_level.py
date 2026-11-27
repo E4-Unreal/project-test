@@ -377,7 +377,7 @@ def build_li_level(model, meshes: dict, paths: uc.SpacePaths) -> dict:
             if model.parts[p.mesh].collision == "none":
                 comp.set_collision_profile_name("NoCollision")
                 comp.set_collision_enabled(unreal.CollisionEnabled.NO_COLLISION)
-        actor.tags = paths.tags(p.ident, p.kind)
+        actor.tags = paths.tags(p.ident, p.kind, p.groups)
         counts[p.kind] = counts.get(p.kind, 0) + 1
         spawned[p.label] = actor
     rule = unreal.AttachmentRule.KEEP_WORLD

@@ -97,15 +97,7 @@ def material(slot: str) -> bpy.types.Material:
 
 
 def box_faces(b: P.Box):
-    """상자 꼭짓점과 바깥 향한 면(plane_down 이면 아래 향한 사각 하나)"""
-    if b.plane_down:
-        v = [
-            (b.x0, b.y0, b.z0),
-            (b.x0, b.y1, b.z0),
-            (b.x1, b.y1, b.z0),
-            (b.x1, b.y0, b.z0),
-        ]
-        return v, [(0, 1, 2, 3)]
+    """상자 꼭짓점과 바깥 향한 면"""
     v = [(x, y, z) for z in (b.z0, b.z1) for y in (b.y0, b.y1) for x in (b.x0, b.x1)]
     # 인덱스: x 비트0, y 비트1, z 비트2
     faces = [

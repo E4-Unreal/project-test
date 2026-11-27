@@ -17,6 +17,7 @@ from .floorplan import (
     load_floorplan,
     read_rooms,
 )
+from .groups import groups_for
 from .open_pose import Pose, door_open_yaw, sash_open
 from .scene import Capture, SpaceConfig
 
@@ -41,6 +42,9 @@ class Placement:
     light: dict = field(default_factory=dict)
     open: Pose | None = None  # 열린 자세(닫힌 자세에 더하는 증분), 문짝·창짝만
     attach_to: str | None = None  # 붙을 본체 액터 라벨(유리)
+    groups: tuple[
+        str, ...
+    ] = ()  # 토글 그룹(spacekit/groups.py), 붙은 유리는 본체 것을 물려받음
 
 
 @dataclass(frozen=True)
@@ -93,6 +97,7 @@ def _split_glass(
             light={},
             open=None,  # 본체에 붙어 함께 움직임
             attach_to=p.label,
+            groups=p.groups,
         )
         for p in placements
         if p.mesh in glass_of
@@ -180,6 +185,7 @@ def build_model(space_dir: Path) -> Model:
                 movable,
                 light or {},
                 open_pose,
+                groups=groups_for(kind),
             )
         )
 

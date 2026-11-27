@@ -63,7 +63,7 @@ actor_bounds_m:
   Window_N3_Frame: {x: [1.86, 3.81], y: null, z: [1.05, 2.65]}
   Window_N4_Frame: {x: [5.84, 7.79], y: null, z: [1.05, 2.65]}
   Window_N5_Frame: {x: [2.455, 9.065], y: null, z: [1.0, 1.95]}
-  Ceiling_R02: {x: [0.1, 9.55], y: [0.1, 6.99], z: [2.8, 2.8]}
+  Ceiling_R02: {x: [0.1, 9.55], y: [0.1, 6.99], z: [2.8, 3.0]}  # 아래면 실측 천장고, 두께 0.2 가정
 
 # 옆열림 창짝이 경첩에서 펼쳐지는 방위(N2 위 북쪽 칸: 북쪽 경첩 → 남쪽으로)
 side_hung_spread: {Window_N2_Sash_10: south}
@@ -87,3 +87,8 @@ window_out_side: {N1: west, N2: west}
 # 유리 분리: 유리가 있는 부품은 본체(Nanite) + <부품>_Glass(Nanite 아님). 문짝은 왼쪽(LeafL)만 비전 유리
 glass_bodies: [Door_D1_LeafL, Door_D2_LeafL, Door_D3_LeafL, Window_N1_Frame, Window_N1_Sash_00, Window_N5_Frame]
 no_glass: [Door_D1_LeafR, Door_D1_Frame, Wall_W1]
+
+# 토글 그룹(액터 태그 Space.Group:<그룹>): 천장 2개, 천장 장치는 LED 9 + RectLight 9, 나머지는 그룹 없음
+groups:
+  ceiling: [Ceiling_R01, Ceiling_R02]
+  ceiling_devices_count: 18

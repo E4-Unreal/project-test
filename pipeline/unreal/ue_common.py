@@ -3,7 +3,7 @@
 - 환경 변수(run_space.py 가 넘김): SPACE_DIR(공간 폴더), SPACE_BUILD_DIR(build/<id>), SPACE_RUN_NONCE,
   SPACE_REBUILD_SHARED=1(공용 재질 다시 만들기), SPACE_KEEP_EDITOR=1(끝나도 에디터 유지)
 - 콘텐츠: /Game/Spaces/<AssetName>/{Meshes,Maps,LevelInstances}, 공용 재질 /Game/Spaces/Shared/Materials
-- 액터 태그: Space:<공간 id>, Space.Elem:<원본 ID>, Space.Kind:<종류>
+- 액터 태그: Space:<공간 id>, Space.Elem:<원본 ID>, Space.Kind:<종류>, Space.Group:<토글 그룹>(있을 때)
 - 도면 해석은 pipeline/spacekit(블렌더와 공용) 한 곳
 """
 
@@ -31,6 +31,7 @@ MASTER_MATERIAL = "M_Space_Master"
 SPACE_TAG = "Space:"
 ELEM_TAG = "Space.Elem:"
 KIND_TAG = "Space.Kind:"
+GROUP_TAG = "Space.Group:"
 
 
 def _env_dir(name: str) -> Path:
@@ -76,12 +77,20 @@ class SpacePaths:
         self.li_path = f"{self.root}/LevelInstances/LI_{a}_Building"
         self.li_label = f"LI_{a}_Building"
 
-    def tags(self, ident: str, kind: str) -> list:
+    def tags(self, ident: str, kind: str, groups=()) -> list:
         return [
             unreal.Name(f"{SPACE_TAG}{self.space_id}"),
             unreal.Name(f"{ELEM_TAG}{ident}"),
             unreal.Name(f"{KIND_TAG}{kind}"),
+            *(unreal.Name(f"{GROUP_TAG}{g}") for g in groups),
         ]
+
+
+def actor_groups(actor) -> list:
+    """액터 태그의 토글 그룹 이름(정렬)"""
+    return sorted(
+        str(t)[len(GROUP_TAG) :] for t in actor.tags if str(t).startswith(GROUP_TAG)
+    )
 
 
 def result_path(name: str) -> Path:

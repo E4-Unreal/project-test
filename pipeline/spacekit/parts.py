@@ -12,6 +12,8 @@ from .coords import EPS
 from .floorplan import Opening, Wall
 
 SLAB_THICKNESS = 0.2  # 가정
+# 천장 덩어리 두께(천장 속 공간 포함, 가정). 석고보드 한 장(9.5 mm)은 Lumen 거리장에 잡히지 않아 빛이 샘
+CEILING_THICKNESS = 0.2
 DOOR_FRAME_FACE = 0.05  # 문틀 정면 폭, 가정
 DOOR_FRAME_PROTRUDE = 0.01  # 벽면 밖으로 나온 문틀 두께(한쪽), 가정
 DOOR_LEAF_THICKNESS = 0.04  # 가정
@@ -52,7 +54,7 @@ SLOTS = (
 
 @dataclass(frozen=True)
 class Box:
-    """메시 로컬 축 정렬 상자(m). plane_down=True 면 z0 높이의 아래 향한 사각 면 하나"""
+    """메시 로컬 축 정렬 상자(m), 늘 닫힌 6면"""
 
     x0: float
     y0: float
@@ -61,14 +63,12 @@ class Box:
     y1: float
     z1: float
     slot: str
-    plane_down: bool = False
 
     def __post_init__(self) -> None:
-        thin = self.z1 - self.z0
         if (
             self.x1 - self.x0 <= EPS
             or self.y1 - self.y0 <= EPS
-            or (thin <= EPS and not self.plane_down)
+            or self.z1 - self.z0 <= EPS
         ):
             raise ValueError(f"상자 크기 오류: {self}")
 
@@ -403,7 +403,8 @@ def floor_boxes(w: float, d: float) -> tuple[Box, ...]:
 
 
 def ceiling_boxes(w: float, d: float) -> tuple[Box, ...]:
-    return (Box(0, 0, 0, w, d, 0, SLOT_CEILING, plane_down=True),)
+    """천장고 높이(원점)에서 위로 CEILING_THICKNESS 두께의 닫힌 상자(아래면 = 실측 천장고)"""
+    return (Box(0, 0, 0, w, d, CEILING_THICKNESS, SLOT_CEILING),)
 
 
 def column_boxes(sx: float, sy: float, h: float) -> tuple[Box, ...]:
