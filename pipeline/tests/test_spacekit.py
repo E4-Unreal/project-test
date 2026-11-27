@@ -213,13 +213,16 @@ def test_scene_lights_need_size():
 
 
 def test_asset_name_from_id():
-    assert scene.asset_name_from_id("dt-space") == "DtSpace"
+    assert scene.asset_name_from_id("lab-room") == "LabRoom"
     assert scene.asset_name_from_id("office_3f") == "Office3f"
 
 
 def test_scene_values_in_names_and_tags():
     model = build_model(DT)
-    assert all(name.startswith("SM_DtSpace_") for name in model.parts)
+    asset = yaml.safe_load((DT / "scene.yaml").read_text(encoding="utf-8"))[
+        "asset_name"
+    ]
+    assert all(name.startswith(f"SM_{asset}_") for name in model.parts)
     assert model.config.sun_lux == 10000 and model.config.indoor_ev100 == 9.5
 
 
@@ -268,11 +271,13 @@ def test_two_door_sizes_do_not_collide(tmp_path):
 
     model = build_model(_copy_space(tmp_path, plan_edit=resize_d3))
     leaves = sorted({p.mesh for p in model.placements if p.kind == "door_leaf"})
+    # 문짝 폭 = (개구부 폭 − 문틀 2×0.05)/2, 높이 = 2.1 − 0.05
+    a = model.config.asset_name
     assert leaves == [
-        "SM_DtSpace_DoorLeaf_750x2050_L",
-        "SM_DtSpace_DoorLeaf_750x2050_R",
-        "SM_DtSpace_DoorLeaf_850x2050_L",
-        "SM_DtSpace_DoorLeaf_850x2050_R",
+        f"SM_{a}_DoorLeaf_750x2050_L",
+        f"SM_{a}_DoorLeaf_750x2050_R",
+        f"SM_{a}_DoorLeaf_850x2050_L",
+        f"SM_{a}_DoorLeaf_850x2050_R",
     ]
 
 

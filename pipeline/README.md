@@ -50,7 +50,7 @@ uvx --with pyyaml==6.0.3 --with psutil pytest -q pipeline/tests   # 공간마다
 
 - `level` 단계는 `/Game/Spaces/<AssetName>` 를 통째로 다시 만든다. 공용 재질은 에셋 단위로 없을 때만 만들고,
   `--rebuild-shared` 를 줄 때만 지우고 다시 만든다.
-- `AssetName` 은 `scene.yaml` 의 `asset_name`, 없으면 공간 id 의 PascalCase(`dt-space` → `DtSpace`).
+- `AssetName` 은 `scene.yaml` 의 `asset_name`, 없으면 공간 id 의 PascalCase(`lab-room` → `LabRoom`).
 - 액터 태그: `Space:<id>`, `Space.Elem:<원본 ID>`, `Space.Kind:<종류>`.
 - 재현성: `.blend`·FBX 는 바이트가 아니라 형상이 같게 다시 나온다. `results/parts.json` 에 블렌더·PyYAML 버전,
   입력 YAML sha256, 부품별 형상 해시(꼭짓점 0.1 mm + 면 + 재질 칸), FBX sha256 을 남긴다.

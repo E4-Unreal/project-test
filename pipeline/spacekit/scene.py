@@ -78,7 +78,7 @@ class SpaceConfig:
 
 
 def asset_name_from_id(space_id: str) -> str:
-    """공간 id → PascalCase(dt-space → DtSpace)"""
+    """공간 id → PascalCase(lab-room → LabRoom)"""
     words = [w for w in re.split(r"[^A-Za-z0-9]+", space_id) if w]
     name = "".join(w[:1].upper() + w[1:] for w in words)
     if not name or not name[0].isalpha():
