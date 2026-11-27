@@ -371,7 +371,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--ghost-variants",
         default="",
-        help="ghost 비교 판(쉼표, 기본 전부: current,lumen_temporal_off,fxaa)",
+        help="ghost 비교 판(쉼표, 기본 전부: current,lumen_temporal_off,fxaa,taa,screen_traces_off,hwrt_on,hwrt_off)",
     )
     parser.add_argument(
         "--timeout", type=float, default=1800.0, help="단계별 제한 시간(s)"

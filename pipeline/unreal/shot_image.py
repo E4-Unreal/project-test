@@ -109,6 +109,72 @@ def mean_abs_diff(a: str | Path, b: str | Path, step: int = 4) -> float:
     return total / count
 
 
+def _luma_grid(path: str | Path, y0: float, y1: float, step: int) -> list[list[float]]:
+    """세로 y0~y1 비율 띠의 휘도 격자(step 픽셀마다 한 점)"""
+    w, h, bpp, rows = decode_png(path)
+    out = []
+    for y in range(int(h * y0), max(int(h * y0) + 1, int(h * y1)), step):
+        line = rows[y]
+        out.append(
+            [
+                0.2126 * line[x * bpp]
+                + 0.7152 * line[x * bpp + 1]
+                + 0.0722 * line[x * bpp + 2]
+                for x in range(0, w, step)
+            ]
+        )
+    return out
+
+
+def _box_blur(grid: list[list[float]], r: int) -> list[list[float]]:
+    """적분 영상 상자 흐림(가장자리는 영상 안 칸만 평균)"""
+    h, w = len(grid), len(grid[0])
+    s = [[0.0] * (w + 1) for _ in range(h + 1)]
+    for y in range(h):
+        acc, row, above, cur = 0.0, grid[y], s[y], s[y + 1]
+        for x in range(w):
+            acc += row[x]
+            cur[x + 1] = above[x + 1] + acc
+    out = []
+    for y in range(h):
+        ya, yb = max(0, y - r), min(h, y + r + 1)
+        line = []
+        for x in range(w):
+            xa, xb = max(0, x - r), min(w, x + r + 1)
+            total = s[yb][xb] - s[ya][xb] - s[yb][xa] + s[ya][xa]
+            line.append(total / ((yb - ya) * (xb - xa)))
+        out.append(line)
+    return out
+
+
+BLOTCH_FINE_PX = 4  # 얼룩 지표 대역 통과: 이보다 작은 자글거림·가장자리 제외(픽셀 반경)
+BLOTCH_COARSE_PX = 32  # 이보다 큰 완만한 밝기 변화 제외(픽셀 반경)
+
+
+def band_blotch(path: str | Path, y0: float, y1: float, step: int = 2) -> float:
+    """세로 y0~y1 띠의 얼룩 지표(0~255): 반경 4·32 픽셀 상자 흐림 두 장 차이의 평균 절대값.
+    평평한 면은 0 에 가깝고 수십 픽셀 크기 반점이 있으면 커짐"""
+    grid = _luma_grid(path, y0, y1, step)
+    fine = _box_blur(grid, max(1, BLOTCH_FINE_PX // step))
+    coarse = _box_blur(grid, max(1, BLOTCH_COARSE_PX // step))
+    total = sum(abs(a - b) for fa, ca in zip(fine, coarse) for a, b in zip(fa, ca))
+    return total / (len(grid) * len(grid[0]))
+
+
+def settle_frame(series: list, floor: float = 0.0, frac: float = 0.9) -> int | None:
+    """[(멈춘 뒤 프레임, 수렴 사진과의 차이)] → 노이즈 바닥 floor 를 뺀 첫 차이가 frac 만큼 줄어든 첫 프레임
+    (못 미치면 None). 첫 차이가 바닥 이하면 첫 프레임"""
+    if not series:
+        return None
+    d0 = series[0][1] - floor
+    if d0 <= 0:
+        return series[0][0]
+    for frame, d in series:
+        if d - floor <= d0 * (1.0 - frac):
+            return frame
+    return None
+
+
 TOGGLE_CEILING_MIN = (
     10.0  # 0~255, 천장 숨김 여부만 다른 위 시점 두 장의 최소 차이(가정, 실측 뒤 확정)
 )

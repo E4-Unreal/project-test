@@ -126,3 +126,56 @@ def test_toggle_min():
     assert shot_image.toggle_min(("ceiling",), 1.0) == shot_image.TOGGLE_CEILING_MIN
     assert shot_image.toggle_min(("ceiling_devices",), 0.4) == pytest.approx(1.2)
     assert shot_image.toggle_min(("ceiling_devices",), 0.0) == shot_image.TOGGLE_FLOOR
+
+
+# --- 얼룩 지표·수렴 프레임 ----------------------------------------------------------
+def _flat_and_blotchy(tmp_path):
+    """128x96 회색 판 두 장: 균일 / 24px 칸 바둑판 반점(±20)"""
+    w, h = 128, 96
+    flat = [[(120, 120, 120)] * w for _ in range(h)]
+    blot = [
+        [((140 if (x // 24 + y // 24) % 2 else 100),) * 3 for x in range(w)]
+        for y in range(h)
+    ]
+    return (
+        _write_png(tmp_path / "flat.png", flat, [0]),
+        _write_png(tmp_path / "blot.png", blot, [0]),
+    )
+
+
+def test_band_blotch_flat_vs_blotchy(tmp_path):
+    flat, blot = _flat_and_blotchy(tmp_path)
+    assert shot_image.band_blotch(flat, 0.0, 1.0) == pytest.approx(0.0, abs=1e-9)
+    assert shot_image.band_blotch(blot, 0.0, 1.0) > 5.0
+
+
+def test_band_blotch_ignores_smooth_gradient(tmp_path):
+    # 완만한 좌→우 밝기 변화(얼룩 아님)는 반점보다 훨씬 작음
+    w, h = 128, 96
+    grad = [[(60 + x // 2,) * 3 for x in range(w)] for _ in range(h)]
+    g = _write_png(tmp_path / "grad.png", grad, [0])
+    _, blot = _flat_and_blotchy(tmp_path)
+    assert (
+        shot_image.band_blotch(g, 0.0, 1.0) < shot_image.band_blotch(blot, 0.0, 1.0) / 3
+    )
+
+
+@pytest.mark.parametrize(
+    ("series", "want"),
+    [
+        ([(0, 10.0), (5, 4.0), (15, 0.9), (30, 0.5)], 15),
+        ([(0, 10.0), (5, 8.0), (30, 2.0)], None),
+        ([(0, 0.0), (5, 0.0)], 0),
+        ([], None),
+    ],
+)
+def test_settle_frame(series, want):
+    assert shot_image.settle_frame(series) == want
+
+
+def test_settle_frame_subtracts_noise_floor():
+    # 바닥 0.7 은 같은 설정 두 장의 차이라 수렴 판정에서 뺌
+    series = [(0, 2.2), (6, 1.7), (16, 1.3), (31, 0.84), (61, 0.8)]
+    assert shot_image.settle_frame(series) is None
+    assert shot_image.settle_frame(series, floor=0.7) == 31
+    assert shot_image.settle_frame([(0, 0.5), (5, 0.4)], floor=0.7) == 0

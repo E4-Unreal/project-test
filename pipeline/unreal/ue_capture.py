@@ -426,11 +426,29 @@ GHOST_REALTIME_FRAMES = 300  # 실시간 확인: 천장 숨긴 직후와 이만�
 GHOST_REALTIME_MIN = (
     1.0  # 0~255, 이보다 작으면 프레임 사이 렌더 누적 없음으로 판정(가정)
 )
+GHOST_LOOKUP_PITCH = 60.0  # 올려다보기: 위로 이 각도(도), 바닥이 화면 밖
+GHOST_ROTATE_YAW = 45.0  # 올려다본 채 좌우로 돌리는 각도(도)
+GHOST_ROTATE_TICKS = 20  # 그 각도를 나눠 돌리는 틱 수
+GHOST_SERIES_FRAMES = (
+    0,
+    5,
+    15,
+    30,
+    60,
+    120,
+)  # 회전 멈춘 뒤 촬영 시점(프레임), 마지막은 정지 GHOST_SETTLE_FRAMES 뒤
+GHOST_WALL_BAND = (0.3, 0.6)  # 정면 사진 벽 띠(세로 비율)
+GHOST_LOOKUP_BAND = (0.2, 0.8)  # 올려다본 사진 천장 띠(세로 비율)
 GHOST_VARIANTS = {
     "current": {},
     "lumen_temporal_off": {"r.Lumen.ScreenProbeGather.Temporal": 0},
     "fxaa": {"r.AntiAliasingMethod": 1},
+    "taa": {"r.AntiAliasingMethod": 2},
+    "screen_traces_off": {"r.Lumen.ScreenProbeGather.ScreenTraces": 0},
+    "hwrt_on": {"r.Lumen.HardwareRayTracing": 1},
+    "hwrt_off": {"r.Lumen.HardwareRayTracing": 0},
 }
+GHOST_TIMEOUT_S = 3600.0
 
 
 def ghost_variants() -> list[str]:
@@ -460,6 +478,9 @@ class GhostRunner:
 
     - 첫 실내 시점에서 뷰포트 카메라를 매 틱 옮기다 멈춘 직후 한 장, 정지 GHOST_SETTLE_FRAMES 뒤 한 장 → 평균 절대 차이(diff)
     - 노이즈 바닥(noise): 정지 사진 두 장(GHOST_NOISE_FRAMES 간격)의 차이
+    - 올려다보기(바닥이 화면 밖): 천장 휘도 / 정면 사진 천장 띠 휘도 = lookup_ratio
+    - 올려다본 채 좌우 회전 뒤 멈추고 GHOST_SERIES_FRAMES 마다 촬영 → 수렴 사진과의 차이 시계열, 90 % 수렴 프레임
+    - 얼룩: 정면 천장·벽 띠, 올려다본 천장 띠의 shot_image.band_blotch. 판별 평균 프레임 시간(에디터 틱 간격, ms)
     - 먼저 실시간 확인: 천장을 숨긴 직후와 GHOST_REALTIME_FRAMES 뒤 사진이 같으면 프레임 사이 누적이 없어 재현 불가로 끝냄
     - 비교 판의 콘솔 변수는 그 판 동안만 바꾸고 되돌림(프로젝트 설정 불변), 확장성도 시작 전 값으로 복원
     """
@@ -486,6 +507,8 @@ class GhostRunner:
         self.sg_saved = {}
         self.cvar_saved = {}
         self.busy = False
+        self.frame = 0
+        self.dts = []
 
     def setup(self) -> None:
         uc.open_level(self.paths.map_path)
@@ -510,6 +533,9 @@ class GhostRunner:
         self.result["ghost_test"].update(
             view=c.name,
             move_m=GHOST_MOVE_M,
+            lookup_pitch=GHOST_LOOKUP_PITCH,
+            rotate_yaw=GHOST_ROTATE_YAW,
+            rotate_ticks=GHOST_ROTATE_TICKS,
             move_ticks=GHOST_MOVE_TICKS,
             settle_frames=GHOST_SETTLE_FRAMES,
             metric="두 장 RGB 평균 절대 차이(0~255, 4픽셀 표본)",
@@ -576,7 +602,11 @@ class GhostRunner:
                 unreal.SystemLibrary.execute_console_command(self.world, f"{cv} {v}")
             after = read_cvars(cvars)
             self._set_view(*self.pose_a)
+            mark = len(self.dts)
             yield GHOST_SETTLE_FRAMES
+            dts = self.dts[mark:]
+            frame_ms = 1000.0 * sum(dts) / len(dts) if dts else None
+            front = yield from self._shot(f"{name}_front")
             for i in range(1, GHOST_MOVE_TICKS + 1):
                 t = i / GHOST_MOVE_TICKS
                 xyz = (ax + (bx - ax) * t, ay + (by - ay) * t, az + (bz - az) * t)
@@ -587,8 +617,22 @@ class GhostRunner:
             still = yield from self._shot(f"{name}_still")
             yield GHOST_NOISE_FRAMES
             still2 = yield from self._shot(f"{name}_still2")
+            look = yield from self._lookup(name, rot)
             restore_cvars(self.world, before)
+            front_ceiling = shot_image.band_luma(front, CEILING_BAND)
+            look["lookup_ratio"] = (
+                round(look["lookup_luma"] / front_ceiling, 3) if front_ceiling else None
+            )
             table[name] = {
+                "frame_ms": round(frame_ms, 2) if frame_ms else None,
+                "front_ceiling_luma": round(front_ceiling, 1),
+                "blotch_front_ceiling": round(
+                    shot_image.band_blotch(front, 0.0, CEILING_BAND), 2
+                ),
+                "blotch_front_wall": round(
+                    shot_image.band_blotch(front, *GHOST_WALL_BAND), 2
+                ),
+                **look,
                 "cvars": {
                     cv: {"before": before[cv], "want": v, "after": after[cv]}
                     for cv, v in cvars.items()
@@ -598,7 +642,49 @@ class GhostRunner:
                 "noise": round(shot_image.mean_abs_diff(still, still2), 2),
             }
 
-    def tick(self, _dt: float) -> None:
+    def _lookup(self, name: str, rot):
+        """올려다보기 수렴 사진 → 좌우 회전 → 멈춘 뒤 시계열 → 지표"""
+        (ax, ay, az), _ = self.pose_a
+        yaw0 = rot.yaw - GHOST_ROTATE_YAW / 2
+
+        def look_rot(yaw: float):
+            return unreal.Rotator(roll=0.0, pitch=GHOST_LOOKUP_PITCH, yaw=yaw)
+
+        self._set_view((ax, ay, az), look_rot(yaw0))
+        yield GHOST_SETTLE_FRAMES
+        still = yield from self._shot(f"{name}_lookup")
+        for i in range(1, GHOST_ROTATE_TICKS + 1):
+            yaw = yaw0 + GHOST_ROTATE_YAW * i / GHOST_ROTATE_TICKS
+            self._set_view((ax, ay, az), look_rot(yaw))
+            yield 1
+        stop = self.frame
+        shots = []
+        for f in GHOST_SERIES_FRAMES:
+            wait = f - (self.frame - stop)
+            if wait > 0:
+                yield wait
+            shots.append(
+                (self.frame - stop, (yield from self._shot(f"{name}_rot_{f:03d}")))
+            )
+        yield GHOST_SETTLE_FRAMES
+        final = yield from self._shot(f"{name}_rot_final")
+        yield GHOST_NOISE_FRAMES
+        final2 = yield from self._shot(f"{name}_rot_final2")
+        floor = shot_image.mean_abs_diff(final, final2)
+        series = [(f, round(shot_image.mean_abs_diff(p, final), 2)) for f, p in shots]
+        return {
+            "lookup_luma": round(shot_image.band_luma(still, 1.0), 1),
+            "blotch_lookup": round(
+                shot_image.band_blotch(still, *GHOST_LOOKUP_BAND), 2
+            ),
+            "rotate_series": series,
+            "rotate_noise": round(floor, 2),
+            "rotate_settle_90_frame": shot_image.settle_frame(series, floor),
+        }
+
+    def tick(self, dt: float) -> None:
+        self.frame += 1
+        self.dts.append(dt)
         if self.busy:
             return
         self.busy = True
@@ -609,8 +695,8 @@ class GhostRunner:
 
     def _tick(self) -> None:
         try:
-            if time.monotonic() - self.start > SHOT_TIMEOUT_S:
-                raise TimeoutError(f"잔상 진단 {SHOT_TIMEOUT_S:.0f}s 초과")
+            if time.monotonic() - self.start > GHOST_TIMEOUT_S:
+                raise TimeoutError(f"잔상 진단 {GHOST_TIMEOUT_S:.0f}s 초과")
             if not self.actors:
                 if not self.li.is_loaded():
                     return
