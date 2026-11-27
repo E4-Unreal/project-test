@@ -1,8 +1,9 @@
 """공간 메인 맵 촬영(에디터 Python, -RenderOffscreen): 모델의 촬영 시점(scene.yaml captures 또는 자동 시점).
 
 - 맵 열기 → LI 로드·셰이더 대기 → 예열 프레임 → 시점별 고해상도 스크린샷 → 파일·천장 밝기 확인 → 종료
+- 실내 시점(view, 열림 아님)은 SPACE_CAPTURE_SCALABILITY(기본 3, 예: 0,1,2,3,4) 단계마다 <시점>_sg<n>.png, 끝나면 확장성 원래 값 복원
 - kind=top 시점은 천장을 숨기고 위에서 내려다봄(북쪽이 화면 위). open=true 시점은 저장 없이 문짝·창짝을 연 자세
-- 천장 밝기: 실내 시점(view, 열림 아님) 사진 위쪽 띠의 평균 휘도(0~255)가 임계값 미만이면 실패
+- 천장 밝기: 실내 시점 사진 위쪽 띠의 평균 휘도(0~255). 기본 단계(3)에서 임계값 미만이면 실패, 다른 단계는 기록만
 - 결과: SPACE_BUILD_DIR/results/capture.json, PNG 는 SPACE_BUILD_DIR/shots/. 틱 단계 전체 시간 제한
 """
 
@@ -28,7 +29,8 @@ TOP_HEIGHT_M = 40.0
 TOP_FOV = 30.0
 CEILING_BAND = 0.12  # 실내 사진 위쪽 12 % 띠 = 천장
 CEILING_MIN_LUMA = 60.0  # 0~255, 이보다 어두우면 천장 검게 나옴으로 판정(가정 임계값)
-SCALABILITY = (3,)
+DEFAULT_SCALABILITY = 3  # Epic. 무인 실행 기본값 Low 는 Lumen GI 가 꺼짐
+SG_SETTLE_FRAMES = 300  # 확장성 바꾼 뒤 Lumen 다시 수렴할 때까지 기다리는 프레임
 
 
 def png_band_luma(path: str, band: float) -> float:
@@ -110,13 +112,51 @@ def plan_views(model) -> list:
     return out
 
 
+SG_CVARS = (
+    "sg.ViewDistanceQuality",
+    "sg.AntiAliasingQuality",
+    "sg.ShadowQuality",
+    "sg.GlobalIlluminationQuality",
+    "sg.ReflectionQuality",
+    "sg.PostProcessQuality",
+    "sg.TextureQuality",
+    "sg.EffectsQuality",
+    "sg.FoliageQuality",
+    "sg.ShadingQuality",
+    "sg.LandscapeQuality",
+)
+
+
+def scalability_levels() -> list[int]:
+    """SPACE_CAPTURE_SCALABILITY('3' 또는 '0,1,2,3,4') → 단계 목록"""
+    text = os.environ.get("SPACE_CAPTURE_SCALABILITY", "").strip() or str(
+        DEFAULT_SCALABILITY
+    )
+    levels = [int(v) for v in text.split(",") if v.strip()]
+    if not levels or any(v < 0 or v > 4 for v in levels):
+        raise ValueError(
+            f"SPACE_CAPTURE_SCALABILITY 읽기 실패: {text!r}(0~4, 쉼표 목록)"
+        )
+    return levels
+
+
 class ShotRunner:
+    """촬영 큐: 실내 시점은 확장성 단계마다 <시점>_sg<n>.png, 나머지 시점은 기본 단계 한 장"""
+
     def __init__(self):
         self.result = {"ok": False, "shots": {}}
         self.model = uc.load_model()
         self.paths = uc.SpacePaths(self.model)
         self.out_dir = uc.build_dir() / "shots"
         self.out_dir.mkdir(parents=True, exist_ok=True)
+        for old in self.out_dir.glob("*.png"):  # 묵은 사진이 새 결과로 오해되지 않게
+            old.unlink()
+        self.levels = scalability_levels()
+        self.base_level = (
+            DEFAULT_SCALABILITY
+            if DEFAULT_SCALABILITY in self.levels
+            else self.levels[-1]
+        )
         self.start = time.monotonic()
         self.frames = 0
         self.queue = []
@@ -125,37 +165,34 @@ class ShotRunner:
         self.current = None
         self.handle = None
         self.li = None
+        self.world = None
         self.actors = {}
         self.ceilings = []
+        self.sg_now = None
+        self.sg_saved = {}
+        self.settle_since_change = 0
         self.busy = (
             False  # finish_loading_before_screenshot 가 Slate 틱을 돌려 콜백이 재진입함
         )
 
     def setup(self) -> None:
         uc.open_level(self.paths.map_path)
-        # 무인 실행은 확장성 Low(GlobalIlluminationQuality 0 → r.Lumen.DiffuseIndirect.Allow 0)라 Lumen GI 가 꺼짐
-        # (벽이 하늘색, 아래 향한 천장이 검게 나오던 원인) → 촬영 동안 지정 단계
-        world = unreal.get_editor_subsystem(
+        self.world = unreal.get_editor_subsystem(
             unreal.UnrealEditorSubsystem
         ).get_editor_world()
-        unreal.SystemLibrary.execute_console_command(
-            world, f"scalability {SCALABILITY[-1]}"
-        )
+        # 시작 전 확장성 값(끝나면 되돌려 Saved/Config 사용자 설정을 바꾸지 않음)
+        self.sg_saved = {
+            cv: unreal.SystemLibrary.get_console_variable_int_value(cv)
+            for cv in SG_CVARS
+        }
         lis = [a for a in uc.all_actors() if type(a) is unreal.LevelInstance]
         if len(lis) != 1:
             raise RuntimeError(f"LI 액터 수 {len(lis)}")
         self.li = lis[0]
         eas = unreal.get_editor_subsystem(unreal.EditorActorSubsystem)
-        for (
-            name,
-            loc,
-            rot,
-            fov,
-            ev,
-            hide_ceiling,
-            open_pose,
-            check_ceiling,
-        ) in plan_views(self.model):
+        for name, loc, rot, fov, ev, hide_ceiling, open_pose, interior in plan_views(
+            self.model
+        ):
             cam = eas.spawn_actor_from_class(unreal.CameraActor, loc, rot)
             cam.set_actor_label(f"ShotCam_{name}")
             comp = cam.camera_component
@@ -169,8 +206,36 @@ class ShotRunner:
                 pp.set_editor_property("auto_exposure_max_brightness", ev)
                 comp.set_editor_property("post_process_settings", pp)
                 comp.set_editor_property("post_process_blend_weight", 1.0)
-            self.queue.append((name, cam, hide_ceiling, open_pose, check_ceiling))
+            for sg in self.levels if interior else [self.base_level]:
+                self.queue.append(
+                    {
+                        "name": f"{name}_sg{sg}" if interior else name,
+                        "view": name,
+                        "cam": cam,
+                        "hide_ceiling": hide_ceiling,
+                        "open": open_pose,
+                        "interior": interior,
+                        "sg": sg,
+                    }
+                )
+        # 같은 단계끼리 모아 확장성 전환 횟수를 줄임(기본 단계 먼저)
+        self.queue.sort(key=lambda it: (it["sg"] != self.base_level, it["sg"]))
         self.planned = len(self.queue)
+
+    def _set_scalability(self, level: int) -> None:
+        # 무인 실행은 확장성 Low(GlobalIlluminationQuality 0 → Lumen GI 꺼짐, 아래 향한 천장이 검게 나옴)
+        unreal.SystemLibrary.execute_console_command(self.world, f"scalability {level}")
+        self.sg_now = level
+        self.settle_since_change = 0
+
+    def _restore_scalability(self) -> dict:
+        for cv, v in self.sg_saved.items():
+            unreal.SystemLibrary.execute_console_command(self.world, f"{cv} {v}")
+        got = {
+            cv: unreal.SystemLibrary.get_console_variable_int_value(cv)
+            for cv in SG_CVARS
+        }
+        return {"saved": self.sg_saved, "after": got, "restored": got == self.sg_saved}
 
     def _collect_li_actors(self) -> bool:
         if not self.li.is_loaded():
@@ -203,6 +268,7 @@ class ShotRunner:
             if not self.actors and not self._collect_li_actors():
                 return
             self.frames += 1
+            self.settle_since_change += 1
             if (
                 self.frames < WARMUP_FRAMES
                 or time.monotonic() - self.start < WARMUP_MIN_S
@@ -213,6 +279,12 @@ class ShotRunner:
                     return
                 self._finish_current()
             if self.queue:
+                if self.queue[0]["sg"] != self.sg_now:
+                    self._set_scalability(self.queue[0]["sg"])
+                    self.frames = (
+                        WARMUP_FRAMES - SG_SETTLE_FRAMES
+                    )  # 단계 바꾼 뒤 Lumen 다시 수렴
+                    return
                 self._start_next()
                 return
             shots = self.result["shots"].values()
@@ -238,42 +310,54 @@ class ShotRunner:
         return applied
 
     def _start_next(self) -> None:
-        name, cam, hide_ceiling, open_pose, check_ceiling = self.queue.pop(0)
+        it = self.queue.pop(0)
         for a in self.ceilings:
-            a.static_mesh_component.set_visibility(not hide_ceiling)
-        if open_pose:
+            a.static_mesh_component.set_visibility(not it["hide_ceiling"])
+        if it["open"]:
             self.result["open_pose_applied"] = self._set_open_pose(True)
-        path = str(self.out_dir / f"{name}.png")
+        path = str(self.out_dir / f"{it['name']}.png")
         if os.path.exists(path):
             os.remove(path)
         unreal.AutomationLibrary.finish_loading_before_screenshot()
         self.task = unreal.AutomationLibrary.take_high_res_screenshot(
-            RES[0], RES[1], path, camera=cam, delay=4.0
+            RES[0], RES[1], path, camera=it["cam"], delay=4.0
         )
         if self.task is None or not self.task.is_valid_task():
-            raise RuntimeError(f"스크린샷 작업 생성 실패: {name}")
-        self.current = (name, path, time.monotonic(), check_ceiling, open_pose)
-        unreal.log(f"공간 스크린샷 요청: {name}")
+            raise RuntimeError(f"스크린샷 작업 생성 실패: {it['name']}")
+        it.update(
+            path=path, t0=time.monotonic(), settle_frames=self.settle_since_change
+        )
+        self.current = it
+        unreal.log(f"공간 스크린샷 요청: {it['name']}")
         self.frames = WARMUP_FRAMES - SETTLE_FRAMES
 
     def _finish_current(self) -> None:
-        name, path, t0, check_ceiling, open_pose = self.current
+        it = self.current
+        path = it["path"]
         ok = os.path.isfile(path) and os.path.getsize(path) > 0
         shot = {
             "path": path,
             "ok": ok,
-            "seconds": round(time.monotonic() - t0, 1),
+            "view": it["view"],
+            "scalability": it["sg"],
+            "frames_after_scalability_change": it["settle_frames"],
+            "seconds": round(time.monotonic() - it["t0"], 1),
             "bytes": os.path.getsize(path) if ok else 0,
         }
-        if ok and check_ceiling:
+        if ok and it["interior"]:
             luma = png_band_luma(path, CEILING_BAND)
             shot["ceiling_luma"] = round(luma, 1)
-            if luma < CEILING_MIN_LUMA:
+            # 낮은 단계는 Lumen GI 가 꺼져 천장이 어두운 게 정상이라 기준은 기본 단계에서만 적용
+            if it["sg"] == self.base_level and luma < CEILING_MIN_LUMA:
                 shot["ok"] = False
                 shot["why"] = f"천장 띠 평균 휘도 {luma:.1f} < {CEILING_MIN_LUMA}"
-        if open_pose:
+            table = self.result.setdefault("ceiling_luma", {}).setdefault(
+                it["view"], {}
+            )
+            table[str(it["sg"])] = shot["ceiling_luma"]
+        if it["open"]:
             self._set_open_pose(False)
-        self.result["shots"][name] = shot
+        self.result["shots"][it["name"]] = shot
         self.task = None
         self.current = None
 
@@ -283,10 +367,20 @@ class ShotRunner:
             self.handle = None
         self.result["frames_total_s"] = round(time.monotonic() - self.start, 1)
         try:
-            uc.write_result("capture", self.result)
+            self.result["scalability"] = {
+                "levels": self.levels,
+                "base": self.base_level,
+            }
+            if self.world is not None and self.sg_saved:
+                self.result["scalability"].update(self._restore_scalability())
+                if not self.result["scalability"]["restored"]:
+                    self.result["ok"] = False
         finally:
-            unreal.EditorPythonScripting.set_keep_python_script_alive(False)
-            uc.quit_editor()
+            try:
+                uc.write_result("capture", self.result)
+            finally:
+                unreal.EditorPythonScripting.set_keep_python_script_alive(False)
+                uc.quit_editor()
 
 
 _runner = None

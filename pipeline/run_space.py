@@ -88,6 +88,8 @@ def summarize(step: str, result: dict | None) -> dict:
     if result.get("error"):
         out["error"] = result["error"].strip().splitlines()[-3:]
     if step == "capture":
+        out["ceiling_luma"] = result.get("ceiling_luma", {})
+        out["scalability_restored"] = result.get("scalability", {}).get("restored")
         out["shots"] = {
             k: {kk: v[kk] for kk in ("ok", "ceiling_luma", "why") if kk in v}
             for k, v in result.get("shots", {}).items()
