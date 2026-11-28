@@ -169,25 +169,29 @@ uvx --with pytest-xdist --with pyyaml==6.0.3 --with psutil --with numpy --with p
   명령줄 `-csvCaptureFrames` 는 UE 5.7 에서 RHI 초기화 전 레이 트레이싱 확인 어서션으로 바로 죽는다(플러그인은 맵 로드 뒤 시작).
 - `bench` 비교(방별, 창 없이): 엔진 AutomatedPerfTesting 플러그인(실험 단계, `Test.uproject` 에서 켬)의 테스트
   컨트롤러로 돈다. 다른 공간도 코드는 그대로, `scene.yaml` `bench:` 만 바꾼다(공용 기본값 `bench_defaults.yaml`).
-  - 계획(`lb_bench/plan.py`, 순수): 방마다 카메라(지정 `cameras` → 실내 촬영 시점 → 방 가운데), 카메라마다 정면·올려다보기
-    고정 카메라 `<방>_<카메라>_front|lookup`, 회전 시퀀스는 방마다 하나(`sequence_camera`). 설정 좌표(m)를 UE 좌표(cm)로
-    바꾼 뒤 각도를 구한다(Y 반전). 눈이 그 방 밖이거나 벽·기둥·천장·바닥과 0.12 m(전역 near clip 0.10 + 여유) 안이면 오류.
+  - 계획(`lb_bench/plan.py`, 순수): 방마다 고정 카메라(지정 `cameras` → 실내 촬영 시점 → 방 가운데), 카메라마다 정면·
+    올려다보기(`static_lookup_pitch`, 기본 60°) `<방>_<카메라>_front|lookup`. 회전 시퀀스는 방마다 하나이고 눈은 방 가운데
+    (다른 자리는 `turn_eye: [x, y]`), 높이 `eye_z`(1.6 m), 시야각 90°, 긴 축 방향에서 시작한다(옛 `sequence_camera` 는
+    오류: 촬영 시점 회전은 방 일부만 보였다). 설정 좌표(m)를 UE 좌표(cm)로 바꾼 뒤 각도를 구한다(Y 반전). 눈이 그 방 밖이거나
+    벽·기둥·천장·바닥과 0.12 m(전역 near clip 0.10 + 여유) 안이면 오류(회전 눈은 `turn_eye` 로 옮기라고 안내).
     결과 `results/bench_plan.json`.
-  - 준비(에디터 Python `lb_bench_sequence.py`): 계획대로 시퀀스(예열 10 s → 정면 정지 → 좌우 90° 회전 → 멈춤 6 s
-    → 올려다보기 → 올려다본 채 회전 → 멈춤 6 s)와 메인 맵 사본 `Bench/L_<Asset>_Bench`(PlayerStart 를 슬래브 아래로
-    옮겨 기본 폰(구)이 안 보임, 고정 카메라)를 만든다. 저장소에 넣지 않고 매번 만든다.
+  - 회전 모양(`segments`, 기본 87 s): 예열 10 s → 수평 한 바퀴 24 s(+360°) → 위로 1 s(+30°) → 위 한 바퀴 24 s →
+    아래로 2 s(−60°) → 아래 한 바퀴 24 s → 멈춤 2 s. 위·아래 30° 는 사용자가 정하지 않아 잡은 값이다. 키는 회전 구간마다
+    90° 간격이다(오일러 원값 LINEAR 보간이라 360° 를 키 둘로 걸면 제자리 정지·역회전).
+  - 준비(에디터 Python `lb_bench_sequence.py`): 계획대로 시퀀스와 메인 맵 사본 `Bench/L_<Asset>_Bench`(PlayerStart 를
+    슬래브 아래로 옮겨 기본 폰(구)이 안 보임, 고정 카메라)를 만든다. 저장소에 넣지 않고 매번 만든다.
   - 설정: 엔진은 한 ini 의 같은 섹션을 합쳐 공간별 블록을 여럿 둘 수 없다. 그래서 `DefaultEngine.ini` 에 지금 도는 공간의
     블록(`; >>> lb bench`) 하나를 실행 직전에 쓰고, 끝나면(실패해도) 원문 바이트 그대로 되돌린다. 원문은
     `build/<id>/DefaultEngine.ini.bak` 에 남겨 강제 종료로 못 되돌렸으면 다음 `bench` 시작 때 먼저 복원한다. 저장소의
     ini 에는 블록이 없는 것이 기준이다.
-  - 실행: 해상도 × 판마다(순차, GPU 독점) `-game -RenderOffscreen -gauntlet=AutomatedSequencePerfTest`(회전 구간 FPS,
-    회전·멈춤은 0.5 s 묶음별 FPS·GPU 패스)와 `-gauntlet=AutomatedPlacedStaticCameraPerfTest`(카메라별 FPS·엔진
+  - 실행: 해상도 × 판마다(순차, GPU 독점) `-game -RenderOffscreen -gauntlet=AutomatedSequencePerfTest`(구간 FPS,
+    세 회전 구간은 0.5 s 묶음별 FPS·GPU 패스)와 `-gauntlet=AutomatedPlacedStaticCameraPerfTest`(카메라별 FPS·엔진
     스크린샷)를 띄운다. 판이 끝날 때마다 `results/bench_runs.json` 을 원자적으로 쓰고(계획 해시 포함), 사진은
     `bench/<방>/<해상도>_<결과 키>/`(같은 판 반복은 `sp100#2` → `sp100_2`). `--resume` 은 계획 해시가 같을 때만
     끝난 판(결과 있고 오류 없음)을 건너뛴다.
   - 보고서(`bench-report`, bench 끝에도 자동): 기준 판(`sp100` 첫 실행) 대비 고정 카메라 스크린샷의 화질 저하율
     (1-SSIM, %)·PSNR, 노이즈 바닥(기준 판 반복끼리의 저하율), 가성비 지점(저하율 ≤ 노이즈 바닥 + 1 %p 중 FPS 최고)과
-    그 판의 멈춘 직후 0.5 s 묶음 FPS. 화질은 정지 화질 기준(TSR 수렴 뒤)이다. 로그의 `r.ScreenPercentage` 는 명령
+    그 판의 회전 구간별 0.5 s 묶음 FPS 최솟값(`turn_min_fps`, 가장 무거운 방향). 화질은 정지 화질 기준(TSR 수렴 뒤)이다. 로그의 `r.ScreenPercentage` 는 명령
     메아리일 뿐이라, 배율을 낮출수록 기본 패스·TSR GPU 시간이 줄어드는지(노이즈 허용) 검사해 어긋나면 경고한다.
     결과 `results/bench_quality.json`·`bench_quality.png`·`bench_compare_<방>_<해상도>_<카메라>.png`, 결과가 같으면
     다시 그리지 않는다(`--force`).
@@ -252,6 +256,8 @@ uvx --with pytest-xdist --with pyyaml==6.0.3 --with psutil --with numpy --with p
     `GameUserSettings.ini`·`DefaultEngine.ini` 해시는 실행 전후 같다. 판정 실패 3건(종료 코드 2), 모두 문 제자리 복귀다:
     - D1 `All` back 2.60, D1 `LeafL` back 2.82, D3 `LeafR` open 2.56 > 2. 첫 실행의 D1 back(2.54)과 같은 Lumen 밝기 지연으로
       보고 기준(2/255)은 바꾸지 않았다. 나머지 문 사례의 복귀 차이는 0.59~2.00 이다.
+- 아래 측정 기록(2026-11-28~29)은 옛 회전 시퀀스(촬영 시점에서 좌우 90° 회전·올려다보기, 31 s) 결과다. 지금 시퀀스는
+  방 가운데 360° 세 바퀴(87 s)라 구간 이름·값을 그대로 비교하지 않는다.
 - 멈춘 직후 FPS 저하(2026-11-28 확인): 멈춘 뒤 6 s 동안 0.5 s 묶음 FPS 가 평평하다(회복 없음). 커지는 것은 Lights 패스이고
   회전하는 동안 늘어 멈춘 방향에서 그대로다. 다시 계산하는 비용이 아니라 멈춘 시선 방향의 조명 영향 범위 차이다.
 - 기본 내부 해상도: 1080p 창은 엔진 기본(디스플레이 해상도 기준)으로 약 75 % 로 그리고 720p 는 100 % 로 그린다

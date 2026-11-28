@@ -93,19 +93,13 @@ _TOP_KEYS = {
     "sequence_start_delay_s",
     "segments",
     "static_times",
+    "static_lookup_pitch",
     "rooms",
 }
-_SEGMENT_KEYS = {
-    "warmup_s",
-    "still_s",
-    "turn_s",
-    "turn_yaw",
-    "settle_s",
-    "tilt_s",
-    "lookup_pitch",
-}
+_SEGMENT_KEYS = {"warmup_s", "turn_s", "tilt_s", "tilt_pitch", "settle_s"}
 _STATIC_KEYS = {"warmup_s", "soak_s", "cooldown_s"}
-_ROOM_KEYS = {"cameras", "sequence_camera"}
+_ROOM_KEYS = {"cameras", "turn_eye"}
+TURN_DEG = 360.0  # 회전 구간 한 바퀴
 _CAMERA_KEYS = {"name", "eye", "at", "fov"}
 
 
@@ -194,10 +188,13 @@ class CameraSpec:
 
 @dataclass(frozen=True)
 class RoomBench:
-    """방 하나의 벤치 설정. cameras 가 비면 촬영 시점 또는 방 가운데 자동"""
+    """방 하나의 벤치 설정. cameras(고정 카메라)가 비면 촬영 시점 또는 방 가운데 자동.
+
+    - turn_eye: 회전 시퀀스 눈 위치(도면 x, y m, 높이는 eye_z). 없으면 방 가운데
+    """
 
     cameras: tuple[CameraSpec, ...] = ()
-    sequence_camera: str | None = None
+    turn_eye: tuple[float, float] | None = None
 
 
 @dataclass(frozen=True)
@@ -214,6 +211,7 @@ class BenchConfig:
     segments: tuple[Segment, ...]
     static_times: dict
     rooms: dict[str, RoomBench]
+    static_lookup_pitch: float = 60.0
 
     @staticmethod
     def load(space_dir: Path, defaults_path: Path = DEFAULTS_PATH) -> BenchConfig:
@@ -253,6 +251,7 @@ class BenchConfig:
             segments=build_segments(doc["segments"]),
             static_times={k: float(v) for k, v in doc["static_times"].items()},
             rooms=rooms,
+            static_lookup_pitch=float(doc["static_lookup_pitch"]),
         )
 
     def with_overrides(
@@ -287,7 +286,10 @@ def res_name(res: tuple[int, int]) -> str:
 
 
 def build_segments(p: dict) -> tuple[Segment, ...]:
-    """구간 매개변수 → 예열 → 정면 정지 → 회전 → 멈춤 → 올려다보기 → 정지 → 회전 → 멈춤"""
+    """구간 매개변수 → 예열 → 수평 한 바퀴 → 위로 → 위 한 바퀴 → 아래로(2배) → 아래 한 바퀴 → 멈춤.
+
+    - tilt_down 은 2×tilt_s 동안 −2×tilt_pitch(위 자세 +tilt_pitch 에서 아래 자세 −tilt_pitch 로)
+    """
     for key in _SEGMENT_KEYS:
         if key not in p:
             raise ConfigError(f"벤치 설정 읽기 실패: segments.{key} 없음")
@@ -296,13 +298,12 @@ def build_segments(p: dict) -> tuple[Segment, ...]:
     f = {k: float(v) for k, v in p.items()}
     return (
         Segment("warmup", f["warmup_s"]),
-        Segment("front_still", f["still_s"]),
-        Segment("front_turn", f["turn_s"], 0.0, f["turn_yaw"]),
-        Segment("front_settle", f["settle_s"]),
-        Segment("tilt_up", f["tilt_s"], f["lookup_pitch"], 0.0),
-        Segment("lookup_still", f["still_s"]),
-        Segment("lookup_turn", f["turn_s"], 0.0, f["turn_yaw"]),
-        Segment("lookup_settle", f["settle_s"]),
+        Segment("level_turn", f["turn_s"], 0.0, TURN_DEG),
+        Segment("tilt_up", f["tilt_s"], f["tilt_pitch"], 0.0),
+        Segment("up_turn", f["turn_s"], 0.0, TURN_DEG),
+        Segment("tilt_down", 2 * f["tilt_s"], -2 * f["tilt_pitch"], 0.0),
+        Segment("down_turn", f["turn_s"], 0.0, TURN_DEG),
+        Segment("settle", f["settle_s"]),
     )
 
 
@@ -333,6 +334,11 @@ def _vec3(value, what: str) -> tuple[float, float, float]:
 
 def _room(rid: str, rc: dict) -> RoomBench:
     _name(rid, "방 이름")
+    if isinstance(rc, dict) and "sequence_camera" in rc:
+        raise ConfigError(
+            f"벤치 설정 읽기 실패: bench.rooms.{rid}.sequence_camera 는 없어진 키"
+            "(회전은 방 가운데: 다른 자리는 turn_eye: [x, y] 로 바꿈)"
+        )
     _unknown(rc, _ROOM_KEYS, f"bench.rooms.{rid}")
     cams = []
     for c in rc.get("cameras") or []:
@@ -361,9 +367,18 @@ def _room(rid: str, rc: dict) -> RoomBench:
         raise ConfigError(
             f"벤치 설정 읽기 실패: bench.rooms.{rid} 카메라 이름 중복 {names}"
         )
-    seq = rc.get("sequence_camera")
-    if seq is not None and str(seq) not in names:
-        raise ConfigError(
-            f"벤치 설정 읽기 실패: bench.rooms.{rid}.sequence_camera {seq!r} 가 cameras 에 없음({names})"
-        )
-    return RoomBench(tuple(cams), None if seq is None else str(seq))
+    turn_eye = rc.get("turn_eye")
+    if turn_eye is not None:
+        if (
+            not isinstance(turn_eye, (list, tuple))
+            or len(turn_eye) != 2
+            or not all(
+                isinstance(v, (int, float)) and not isinstance(v, bool)
+                for v in turn_eye
+            )
+        ):
+            raise ConfigError(
+                f"벤치 설정 읽기 실패: bench.rooms.{rid}.turn_eye 는 숫자 2개 목록 [x, y](m, 높이는 eye_z)"
+            )
+        turn_eye = (float(turn_eye[0]), float(turn_eye[1]))
+    return RoomBench(tuple(cams), turn_eye)

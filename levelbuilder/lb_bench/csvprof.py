@@ -12,8 +12,8 @@ import io
 import numpy as np
 
 SKIP_SEGMENTS = ("warmup",)  # 통계에서 뺄 구간
-BIN_S = 0.5  # 회전·멈춤 구간을 나눠 보는 묶음 길이(s)
-BIN_SEGMENTS = ("front_turn", "front_settle", "lookup_turn", "lookup_settle")
+BIN_S = 0.5  # 회전 구간을 나눠 보는 묶음 길이(s)
+BIN_SEGMENTS = ("level_turn", "up_turn", "down_turn")
 # 관심 GPU 패스: 조명·그림자·Lumen·TSR·MegaLights, 그리고 배율 적용 확인용 기본 패스
 PASS_PREFIXES = (
     "Lights",

@@ -1,7 +1,7 @@
 """방별 성능·화질 테스트 준비(에디터 Python): 벤치 계획 JSON(SPACE_BENCH_PLAN, lb_bench 이 만듦)대로 에셋만 만듦.
 
-- 방마다 카메라 시퀀스(계획의 sequence 경로·키): 예열 정지 → 정면 정지 → 좌우 회전 → 멈춤 → 올려다보기
-  → 올려다본 채 회전 → 멈춤(플러그인 Sequence 테스트가 재생·CSV 기록)
+- 방마다 회전 시퀀스(계획의 sequence 경로·키, 방 가운데): 예열 → 수평 한 바퀴 → 위로 → 위 한 바퀴 → 아래로
+  → 아래 한 바퀴 → 멈춤(키는 계획이 90° 간격으로 줌, 플러그인 Sequence 테스트가 재생·CSV 기록)
 - 벤치 맵(계획의 map): 메인 맵 복제. PlayerStart 를 슬래브 아래로 옮겨 기본 폰(구)이 화면에 안 나오게 하고,
   계획의 카메라마다 고정 카메라(AutomatedPerfTestStaticCamera, 라벨 = 계획 label)를 둠. 메인 맵은 바꾸지 않음
 - 개구부·사례마다 여닫이 시퀀스(계획의 openings[ID].cases): 카메라 두 대(바인딩 이름 push·pull, 둘 다 끝까지 Spawn,

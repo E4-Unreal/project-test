@@ -1,7 +1,9 @@
 """벤치 계획(순수): 공간 모델 + BenchConfig → 방별 카메라·시퀀스 키·에셋 경로(에디터와 실행기가 같이 읽는 JSON).
 
-- 카메라: 설정의 cameras, 없으면 그 방 첫 실내 촬영 시점(view, 열림 아님), 그것도 없으면 방 가운데 eye_z 에서 긴 축 방향
-- 카메라마다 정면(at)·올려다보기(lookup_pitch) 한 쌍이 고정 카메라 테스트, 회전 시퀀스는 방마다 하나(sequence_camera)
+- 고정 카메라: 설정의 cameras, 없으면 그 방 첫 실내 촬영 시점(view, 열림 아님), 그것도 없으면 방 가운데 eye_z 에서 긴 축 방향.
+  카메라마다 정면(at)·올려다보기(static_lookup_pitch) 한 쌍
+- 회전 시퀀스: 방마다 하나, 방 가운데(또는 turn_eye) 눈높이 eye_z·시야각 90°, 긴 축 방향에서 시작해 수평·위·아래 한 바퀴씩.
+  키는 회전 구간마다 90° 간격(오일러 원값 LINEAR 보간이라 한 번에 360° 키 둘을 걸면 제자리 정지·역회전)
 - 좌표: 설정은 도면 좌표(m), 계획은 UE 좌표(cm)·UE 각도. 각도는 변환 뒤 좌표로 구함(Y 축 반전)
 - 여유 검사: AutomatedPerfTestStaticCamera 는 전역 near clip 으로 그려서 VIEW_CAMERA 반경으로만 검사
 """
@@ -17,6 +19,9 @@ from lb_plan.camera import VIEW_CAMERA, room_obstacles
 from lb_plan.coords import to_ue
 
 from .config import BenchConfig, CameraSpec, ConfigError
+
+KEY_STEP_DEG = 90.0  # 회전 키 간격(도)
+TURN_FOV = 90.0
 from .opening import opening_plans, room_markers
 
 PLAYER_START_Z = (
@@ -77,17 +82,41 @@ def clearance_problems(model, cam: CameraSpec) -> list[str]:
 
 
 def sequence_keys(config: BenchConfig) -> tuple[list, dict, int]:
-    """구간 끝마다 [프레임, pitch 누적, yaw 누적] 키, 구간 범위 {이름: [시작 s, 끝 s]}, 전체 프레임"""
+    """[프레임, pitch 누적, yaw 누적] 키(구간 안은 KEY_STEP_DEG 간격), 구간 범위 {이름: [시작 s, 끝 s]}, 전체 프레임"""
     t, pitch, yaw = 0.0, 0.0, 0.0
     keys = [[0, 0.0, 0.0]]
     ranges = {}
     for s in config.segments:
         ranges[s.name] = [round(t, 4), round(t + s.duration, 4)]
+        steps = max(
+            1, math.ceil(max(abs(s.d_pitch), abs(s.d_yaw)) / KEY_STEP_DEG - 1e-9)
+        )
+        for i in range(1, steps + 1):
+            k = i / steps
+            keys.append(
+                [
+                    round((t + s.duration * k) * config.fps),
+                    _r(pitch + s.d_pitch * k),
+                    _r(yaw + s.d_yaw * k),
+                ]
+            )
         t += s.duration
         pitch += s.d_pitch
         yaw += s.d_yaw
-        keys.append([round(t * config.fps), pitch, yaw])
     return keys, ranges, round(t * config.fps)
+
+
+def turn_camera(model, rid: str, config: BenchConfig) -> tuple[str, CameraSpec]:
+    """회전 시퀀스 카메라: (출처 center|turn_eye, 카메라). 긴 축 방향을 봄"""
+    r = model.rooms[rid]
+    rb = config.rooms.get(rid)
+    source, (x, y) = (
+        ("turn_eye", rb.turn_eye) if rb and rb.turn_eye else ("center", r.center)
+    )
+    long_x = (r.x1 - r.x0) >= (r.y1 - r.y0)
+    z = config.eye_z
+    at = (x + 1.0, y, z) if long_x else (x, y + 1.0, z)
+    return source, CameraSpec("turn", rid, (x, y, z), at, TURN_FOV)
 
 
 def _r(v: float) -> float:
@@ -119,14 +148,13 @@ class BenchPlan:
         asset = model.config.asset_name
         folder = f"{SPACES_ROOT}/{asset}/Bench"
         _, ranges, _ = sequence_keys(config)
-        lookup = next(s.d_pitch for s in config.segments if s.name == "tilt_up")
+        lookup = config.static_lookup_pitch
         rooms, cameras, problems = {}, [], []
         for rid in sorted(model.rooms):
             rb = config.rooms.get(rid)
             specs = list(rb.cameras) if rb and rb.cameras else []
             if not specs:
                 specs = [default_camera(model, rid, config.eye_z)]
-            seq_name = (rb.sequence_camera if rb else None) or specs[0].name
             for cam in specs:
                 problems += clearance_problems(model, cam)
                 eye = to_ue(*cam.eye)
@@ -143,17 +171,25 @@ class BenchPlan:
                             cam.fov,
                         )
                     )
-                if cam.name == seq_name:
-                    rooms[rid] = {
-                        "sequence": f"{folder}/LS_{asset}_Bench_{rid}",
-                        "camera": cam.name,
-                        "eye_ue": list(eye),
-                        "pitch": _r(pitch),
-                        "yaw": _r(yaw),
-                        "fov": cam.fov,
-                        "segments_s": ranges,
-                        "markers": room_markers(ranges),
-                    }
+            source, turn = turn_camera(model, rid, config)
+            blocked = clearance_problems(model, turn)
+            if blocked:
+                problems.append(
+                    f"방 {rid} 회전 눈({source}) 막힘: {'; '.join(blocked)}"
+                    f"(scene.yaml bench.rooms.{rid}.turn_eye: [x, y] 로 옮김)"
+                )
+            eye = to_ue(*turn.eye)
+            pitch, yaw = aim(eye, to_ue(*turn.at))
+            rooms[rid] = {
+                "sequence": f"{folder}/LS_{asset}_Bench_{rid}",
+                "camera": source,
+                "eye_ue": list(eye),
+                "pitch": _r(pitch),
+                "yaw": _r(yaw),
+                "fov": turn.fov,
+                "segments_s": ranges,
+                "markers": room_markers(ranges),
+            }
         if problems:
             raise ConfigError("; ".join(problems))
         return BenchPlan(

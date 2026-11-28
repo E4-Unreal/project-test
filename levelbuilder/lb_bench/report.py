@@ -33,10 +33,16 @@ OTHER_PASSES = ("ShadowDepths", "LumenReflections")
 MONO_SLACK_MS = (
     0.05  # 단조 검사 최소 허용(ms): 노이즈 바닥이 0 이어도 이만큼은 흔들림으로 봄
 )
-SETTLE_SEGMENTS = ("front_settle", "lookup_settle")
+TURN_SEGMENTS = ("level_turn", "up_turn", "down_turn")
 QUALITY_BASIS = "정지 화질 기준(고정 카메라 스크린샷, TSR 수렴 뒤)"
 FONT_FILES = ("malgun.ttf", "C:/Windows/Fonts/malgun.ttf", "NanumGothic.ttf")
 TILE_W = 480
+
+
+def _min_fps(bins: list[dict]) -> float | None:
+    """0.5 s 묶음 FPS 최솟값(회전 중 가장 무거운 방향), 묶음이 없으면 None"""
+    v = [b.get("fps") for b in bins if b.get("fps") is not None]
+    return round(float(min(v)), 1) if v else None
 
 
 def _mean(values: list[float]) -> float | None:
@@ -156,11 +162,9 @@ class BenchReport:
                         "megalights_ms": passes["MegaLights"],
                         "shadowdepths_ms": passes["ShadowDepths"],
                         "lumen_reflections_ms": passes["LumenReflections"],
-                        "settle": {
-                            name: [
-                                b.get("fps") for b in seq.get(name, {}).get("bins", [])
-                            ]
-                            for name in SETTLE_SEGMENTS
+                        "turn_min_fps": {
+                            name: _min_fps(seq.get(name, {}).get("bins", []))
+                            for name in TURN_SEGMENTS
                         },
                         "cameras": cams,
                     }
@@ -224,7 +228,7 @@ class BenchReport:
                         fps_gain_pct=round((r["fps"] / ref["fps"] - 1) * 100, 1)
                         if ref.get("fps")
                         else None,
-                        settle=r["settle"],
+                        turn_min_fps=r["turn_min_fps"],
                     )
                 else:
                     entry["key"] = None

@@ -22,7 +22,7 @@ from lb_bench.config import (
     build_segments,
 )
 from lb_bench.csvprof import CsvProfile, match_outputs
-from lb_bench.plan import BenchPlan, plan_hash
+from lb_bench.plan import BenchPlan, plan_hash, sequence_keys
 from lb_bench.report import BenchReport
 from lb_bench.runner import (
     BenchRunner,
@@ -147,7 +147,7 @@ def two_spaces(tmp_path):
                             "fov": 80,
                         },
                     ],
-                    "sequence_camera": "door",
+                    "turn_eye": [6.0, 2.5],
                 }
             },
             "segments": {"settle_s": 3},
@@ -176,11 +176,12 @@ def test_defaults_give_sweep_100_to_30_with_repeat():
 
 
 def test_override_merges_segments_key_by_key():
-    cfg = BenchConfig.from_dicts(DEFAULTS, {"segments": {"turn_yaw": 45}})
+    cfg = BenchConfig.from_dicts(DEFAULTS, {"segments": {"tilt_pitch": 20}})
     seg = {s.name: s for s in cfg.segments}
-    assert seg["front_turn"].d_yaw == 45.0
-    assert seg["front_settle"].duration == 6.0  # 기본값 유지
-    assert seg["tilt_up"].d_pitch == 60.0
+    assert seg["tilt_up"].d_pitch == 20.0
+    assert seg["tilt_down"].d_pitch == -40.0  # 아래 자세 −20 으로(위에서 2배)
+    assert seg["level_turn"].duration == 24.0  # 기본값 유지
+    assert cfg.static_lookup_pitch == 60.0  # 고정 카메라 올려다보기는 따로
 
 
 @pytest.mark.parametrize(
@@ -243,7 +244,11 @@ def test_variant_parse_rejects(name):
             },
             "숫자 3개",
         ),
-        ({"rooms": {"R01": {"sequence_camera": "x"}}}, "sequence_camera"),
+        ({"rooms": {"R01": {"sequence_camera": "x"}}}, "없어진 키.*turn_eye"),
+        ({"rooms": {"R01": {"turn_eye": [1.0]}}}, "turn_eye 는 숫자 2개"),
+        ({"rooms": {"R01": {"turn_eye": [1.0, "a"]}}}, "turn_eye 는 숫자 2개"),
+        ({"segments": {"tilt_pitch": -5}}, "tilt_pitch 음수"),
+        ({"segments": {"turn_yaw": 90}}, "모르는 키"),
         ({"variants": []}, "비어"),
         ({"resolutions": ["1080p"]}, "해상도 읽기 실패"),
     ],
@@ -260,9 +265,35 @@ def test_cli_overrides():
 
 
 def test_segments_total_matches_default_sequence():
+    # 예열 10 → 수평 24(+360°) → 위로 1(+30°) → 위 24 → 아래로 2(−60°) → 아래 24 → 멈춤 2 = 87 s
     segs = build_segments(DEFAULTS["segments"])
-    assert sum(s.duration for s in segs) == 31.0
-    assert segs[0].name == "warmup"
+    assert sum(s.duration for s in segs) == 87.0
+    assert [(s.name, s.duration, s.d_pitch, s.d_yaw) for s in segs] == [
+        ("warmup", 10.0, 0.0, 0.0),
+        ("level_turn", 24.0, 0.0, 360.0),
+        ("tilt_up", 1.0, 30.0, 0.0),
+        ("up_turn", 24.0, 0.0, 360.0),
+        ("tilt_down", 2.0, -60.0, 0.0),
+        ("down_turn", 24.0, 0.0, 360.0),
+        ("settle", 2.0, 0.0, 0.0),
+    ]
+
+
+def test_sequence_keys_every_90_degrees():
+    # 회전 구간은 90° 간격 키(6 s 마다), 30 fps. 오일러 원값 LINEAR 보간이라 360° 를 한 번에 걸면 제자리
+    cfg = BenchConfig.from_dicts(DEFAULTS, {})
+    keys, ranges, total = sequence_keys(cfg)
+    assert total == 2610
+    assert keys == [
+        [0, 0.0, 0.0], [300, 0.0, 0.0],
+        [480, 0.0, 90.0], [660, 0.0, 180.0], [840, 0.0, 270.0], [1020, 0.0, 360.0],
+        [1050, 30.0, 360.0],
+        [1230, 30.0, 450.0], [1410, 30.0, 540.0], [1590, 30.0, 630.0], [1770, 30.0, 720.0],
+        [1830, -30.0, 720.0],
+        [2010, -30.0, 810.0], [2190, -30.0, 900.0], [2370, -30.0, 990.0], [2550, -30.0, 1080.0],
+        [2610, -30.0, 1080.0],
+    ]  # fmt: skip
+    assert ranges["up_turn"] == [35.0, 59.0] and ranges["settle"] == [85.0, 87.0]
 
 
 # --- 계획: 가짜 공간 두 개, 설정만 다름 ------------------------------------------------------
@@ -279,9 +310,9 @@ def test_two_spaces_get_their_own_plans(two_spaces):
         _plan(_space(small.parent, "tall", 4.0, 6.0, 1, None, [])).rooms["R01"]["yaw"]
         == -90.0
     )
-    # 지정 카메라 없고 자동 촬영 시점 있는 방(R01·R03): 그 시점
-    assert p2.rooms["R01"]["camera"] == p2.rooms["R03"]["camera"] == "view"
-    # 지정 카메라 두 개 → 고정 카메라 네 대(front·lookup), 시퀀스는 sequence_camera
+    # 회전은 방 가운데(촬영 시점·지정 카메라와 무관)
+    assert p2.rooms["R01"]["camera"] == p2.rooms["R03"]["camera"] == "center"
+    # 지정 카메라 두 개 → 고정 카메라 네 대(front·lookup), 회전 눈은 turn_eye
     labels = [c.label for c in p2.cameras if c.room == "R02"]
     assert labels == [
         "R02_corner_front",
@@ -289,12 +320,14 @@ def test_two_spaces_get_their_own_plans(two_spaces):
         "R02_door_front",
         "R02_door_lookup",
     ]
-    assert p2.rooms["R02"]["camera"] == "door" and p2.rooms["R02"]["fov"] == 80
+    assert p2.rooms["R02"]["camera"] == "turn_eye" and p2.rooms["R02"]["fov"] == 90.0
+    assert p2.rooms["R02"]["eye_ue"] == [600.0, -250.0, 160.0]
     lookup = next(c for c in p2.cameras if c.label == "R02_door_lookup")
-    assert lookup.pitch == 60.0 and lookup.yaw == p2.rooms["R02"]["yaw"]
+    front = next(c for c in p2.cameras if c.label == "R02_door_front")
+    assert lookup.pitch == 60.0 and lookup.yaw == front.yaw  # static_lookup_pitch
     # 설정 덮어쓰기(settle 3 s)는 그 공간만
-    assert p2.rooms["R02"]["segments_s"]["front_settle"] == [14.0, 17.0]
-    assert p1.rooms["R01"]["segments_s"]["front_settle"] == [14.0, 20.0]
+    assert p2.rooms["R02"]["segments_s"]["settle"] == [85.0, 88.0]
+    assert p1.rooms["R01"]["segments_s"]["settle"] == [85.0, 87.0]
     assert (
         p1.asset == "SmallBox"
         and p1.map == "/Game/Spaces/SmallBox/Bench/L_SmallBox_Bench"
@@ -358,20 +391,42 @@ def test_plan_rejects_bad_camera(tmp_path, eye, match):
         _plan(d)
 
 
+@pytest.mark.parametrize(
+    ("bench", "match"),
+    [
+        (
+            {"eye_z": 2.55},
+            r"회전 눈\(center\) 막힘.*turn_eye",
+        ),  # 천장 2.6 m 에서 0.05 m
+        ({"rooms": {"R01": {"turn_eye": [3.95, 1.5]}}}, r"회전 눈\(turn_eye\) 막힘"),
+    ],
+)
+def test_plan_rejects_blocked_turn_eye(tmp_path, bench, match):
+    d = _space(tmp_path, "blocked-turn", 4.0, 3.0, 1, bench, captures=[])
+    with pytest.raises(ConfigError, match=match):
+        _plan(d)
+
+
 def test_plan_rejects_room_not_in_floorplan(tmp_path):
     d = _space(tmp_path, "one", 4.0, 3.0, 1, {"rooms": {"R09": {}}})
     with pytest.raises(ConfigError, match="도면에 없는 방"):
         _plan(d)
 
 
-def test_dt_space_regression_matches_previous_bench():
-    """도면 좌표 → UE 좌표·각도(Y 반전 뒤 계산). R01 은 지난 bench.json, R02 는 옮긴 eye 로 지난 코드가 낸 값"""
+def test_dt_space_turn_at_room_center():
+    """회전 눈: 방 가운데 R01 (4.825, 8.505, 1.6) m, R02 (4.825, 3.545, 1.6) m, 긴 축(x) 방향 yaw 0.
+    고정 카메라(촬영 시점)는 그대로: 지난 bench.json 의 R01·R02 시점 각도"""
     p = _plan(DT)
     r01, r02 = p.rooms["R01"], p.rooms["R02"]
-    assert r01["eye_ue"] == [920.0, -980.0, 170.0]
-    assert [round(r01["pitch"], 2), round(r01["yaw"], 2)] == [-5.09, 163.18]
-    assert r02["eye_ue"] == [908.0, -40.0, 170.0]
-    assert [round(r02["pitch"], 2), round(r02["yaw"], 2)] == [-4.31, -142.96]
+    assert r01["eye_ue"] == pytest.approx([482.5, -850.5, 160.0])
+    assert r02["eye_ue"] == pytest.approx([482.5, -354.5, 160.0])
+    assert (r01["yaw"], r01["pitch"], r02["yaw"], r02["pitch"]) == (0.0, 0.0, 0.0, 0.0)
+    assert r01["camera"] == r02["camera"] == "center" and r01["fov"] == 90.0
+    cams = {c.label: c for c in p.cameras}
+    r01v, r02v = cams["R01_view_front"], cams["R02_view_front"]
+    assert r01v.eye_ue == (920.0, -980.0, 170.0)
+    assert [round(r01v.pitch, 2), round(r01v.yaw, 2)] == [-5.09, 163.18]
+    assert [round(r02v.pitch, 2), round(r02v.yaw, 2)] == [-4.31, -142.96]
     assert [c.label for c in p.cameras] == [
         "R01_view_front",
         "R01_view_lookup",
@@ -500,21 +555,21 @@ def test_parse_rejects_empty():
         CsvProfile.parse("")
 
 
-def test_segments_bins_turn_and_settle():
-    # 예열 0.5 s(10 ms × 50) 뒤 front_settle 0.5~1.5 s: 앞 0.5 s 50 ms, 뒤 0.5 s 10 ms
+def test_segments_bins_turn():
+    # 예열 0.5 s(10 ms × 50) 뒤 level_turn 0.5~1.5 s: 앞 0.5 s 50 ms, 뒤 0.5 s 10 ms. 멈춤(settle)은 묶지 않음
     frames = (
         [(10.0, 9.0, 0.0)] * 50 + [(50.0, 49.0, 0.0)] * 10 + [(10.0, 9.0, 0.0)] * 50
     )
     out = CsvProfile.parse(_csv_profile(frames)).segments(
-        {"warmup": [0.0, 0.5], "front_settle": [0.5, 1.5]}
+        {"warmup": [0.0, 0.5], "level_turn": [0.5, 1.5], "settle": [1.5, 1.6]}
     )
-    assert "warmup" not in out
-    bins = out["front_settle"]["bins"]
+    assert "warmup" not in out and "bins" not in out["settle"]
+    bins = out["level_turn"]["bins"]
     assert [b["t"] for b in bins] == [0.0, 0.5]
     assert (
         bins[0]["fps"] < 25.0 and bins[1]["fps"] > 80.0
     )  # 경계 프레임 하나는 이웃 묶음으로 갈 수 있음
-    assert "Lumen" in out["front_settle"]["passes"]
+    assert "Lumen" in out["level_turn"]["passes"]
 
 
 def test_segments_reject_short_recording():
@@ -594,7 +649,7 @@ def _mini_plan() -> dict:
         "rooms": {
             "R01": {
                 "sequence": "/Game/S/Bench/LS_R01",
-                "segments_s": {"warmup": [0.0, 0.1], "front_settle": [0.1, 0.3]},
+                "segments_s": {"warmup": [0.0, 0.1], "level_turn": [0.1, 0.3]},
             }
         },
         "cameras": [
@@ -794,9 +849,12 @@ def test_report_sweet_spot_within_noise_plus_tolerance(tmp_path):
         if rows[k]["loss_pct"] <= spot["limit_pct"]
     ]
     assert spot["key"] == max(allowed, key=lambda k: rows[k]["fps"])
-    assert (
-        "정지 화질 기준" in spot["basis"] and "front_settle" in rows["sp70"]["settle"]
-    )
+    assert "정지 화질 기준" in spot["basis"]
+    # 회전 구간 0.5 s 묶음 FPS 최솟값(스칼라), 없는 구간은 None
+    turn = rows["sp70"]["turn_min_fps"]
+    assert set(turn) == {"level_turn", "up_turn", "down_turn"}
+    assert isinstance(turn["level_turn"], float) and turn["up_turn"] is None
+    assert spot["turn_min_fps"] == rows[spot["key"]]["turn_min_fps"]
     big = rep.sweet_spot(tolerance=100.0)["R01"]["640x360"]
     assert big["key"] == "sp30" and big["fps_gain_pct"] == pytest.approx(100.0)
 

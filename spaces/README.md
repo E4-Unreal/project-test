@@ -56,9 +56,10 @@ spaces/<id>/
      `hide: [ceiling]`(천장만 숨기고 장치는 보임)이고, 같은 위치에서 `hide` 만 다른 시점을 두면 토글 검사가 그 사진 쌍을 비교한다
      (예: dt-space 의 `top`·`top_bare`·`top_closed`).
    - 벤치 `bench:`(선택): 공용 기본값 `levelbuilder/bench_defaults.yaml` 에서 바꿀 것만 쓴다. 방마다 `cameras[]`
-     (`name`·`eye`·`at`·`fov`, 원본 좌표 m, 이름은 영문·숫자·밑줄)와 `sequence_camera`(회전 시퀀스 시작 카메라, 기본 첫 카메라),
-     그 밖에 `resolutions`·`variants`(`spNN` 내부 해상도 % 또는 진단 판)·`segments`·`static_times`. 카메라를 안 쓰면
-     그 방 실내 촬영 시점, 그것도 없으면 방 가운데. 검증은 `levelbuilder/lb_bench/config.py`.
+     (`name`·`eye`·`at`·`fov`, 원본 좌표 m, 이름은 영문·숫자·밑줄, 고정 카메라)와 `turn_eye`(회전 시퀀스 눈 `[x, y]` m,
+     기본 방 가운데, 높이는 `eye_z`. 방 가운데가 기둥 등에 막힐 때만 쓴다), 그 밖에 `resolutions`·`variants`(`spNN` 내부 해상도 %
+     또는 진단 판)·`segments`(`warmup_s`·`turn_s`·`tilt_s`·`tilt_pitch`·`settle_s`)·`static_times`·`static_lookup_pitch`.
+     고정 카메라를 안 쓰면 그 방 실내 촬영 시점, 그것도 없으면 방 가운데. 옛 `sequence_camera` 는 오류다. 검증은 `levelbuilder/lb_bench/config.py`.
 4. **검사 기준(`expect.yaml`)**
    - 실측·사진·평면도에서 **독립적으로** 손으로 옮긴 값만 쓴다. 모듈 계산 결과를 복사하지 않는다.
    - 벽·개구부 범위, 개구부 소속 방, 피벗, 문 열림 방위(`open_side`), 창 열림 방위(`window_out_side`), 액터 경계,

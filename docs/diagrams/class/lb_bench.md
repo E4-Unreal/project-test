@@ -12,6 +12,7 @@ classDiagram
     +tolerance_pct: float
     +segments: tuple
     +static_times: dict
+    +static_lookup_pitch: float
     +rooms: dict
     +load(space_dir) BenchConfig
     +from_dicts(defaults, override) BenchConfig
@@ -32,7 +33,7 @@ classDiagram
   }
   class RoomBench {
     +cameras: tuple
-    +sequence_camera: str
+    +turn_eye: tuple
   }
   class CameraSpec {
     +name: str
@@ -115,7 +116,7 @@ classDiagram
   BenchConfig *-- RoomBench
   RoomBench *-- CameraSpec : 지정 카메라
   BenchPlan *-- PlanCamera
-  BenchPlan ..> CameraSpec : 카메라 고르기
+  BenchPlan ..> CameraSpec : 고정 카메라 고르기·회전 눈(방 가운데·turn_eye)
   BenchPlan ..> CameraBody : 여유 검사
   BenchRunner ..> BenchPlan : 계획 JSON
   BenchRunner ..> AptIni : ini 블록·복원
