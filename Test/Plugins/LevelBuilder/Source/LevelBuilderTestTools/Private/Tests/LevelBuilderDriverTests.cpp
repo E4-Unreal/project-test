@@ -1,7 +1,10 @@
-// 여닫이 구동 액터 테스트: 태그로 찾은 대역에 OpenAmount 를 계약으로(즉시) 전하는지, 못 찾으면 표지를 남기는지.
+// 여닫이 구동 액터 테스트: 태그로 찾은 대역에 OpenAmount 를 계약으로(즉시) 전하는지, TargetPart 면 그 부품만인지,
+// 못 찾으면 표지를 남기는지.
 
 #include "LevelBuilderOpeningDriver.h"
+#include "LevelBuilderRuntimeLibrary.h"
 #include "LevelBuilderTestDoubleOpening.h"
+#include "LevelBuilderTestRig.h"
 #include "LevelBuilderTestWorld.h"
 #include "Misc/AutomationTest.h"
 
@@ -38,6 +41,34 @@ bool FLevelBuilderDriverSendsTest::RunTest(const FString& Parameters)
 	W.Tick(0.1f);
 	TestEqual(TEXT("unchanged value is not resent"), Door->SetCount, Calls);
 	TestEqual(TEXT("untagged actor untouched"), Other->SetCount, 0);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FLevelBuilderDriverPartTest, "LevelBuilder.TestTools.Driver.Part", LevelBuilderDriverTests::Flags)
+
+bool FLevelBuilderDriverPartTest::RunTest(const FString& Parameters)
+{
+	using namespace LevelBuilderDriverTests;
+	FLevelBuilderTestWorld W;
+	auto* Door = Cast<ALevelBuilderTestDoubleOpening>(W.Spawn(ALevelBuilderTestDoubleOpening::StaticClass()));
+	Door->Tags.Add(Tag);
+	LevelBuilderTestRig::AddTestParts(Door);
+	ILevelBuilderOpening::Execute_ApplyOpeningSpec(Door, LevelBuilderTestRig::MakeSpec());
+	auto* Driver = Cast<ALevelBuilderOpeningDriver>(W.Spawn(ALevelBuilderOpeningDriver::StaticClass()));
+	Driver->TargetTag = Tag;
+	Driver->TargetPart = LevelBuilderTestRig::Leaf;
+
+	Driver->OpenAmount = 0.5f;
+	W.Tick(0.1f);
+	TestEqual(TEXT("part call sent"), Door->PartSetCount, 1);
+	TestEqual(TEXT("part name passed"), Door->LastPart, LevelBuilderTestRig::Leaf);
+	TestEqual(TEXT("part value passed"), Door->LastPartAlpha, 0.5f);
+	TestTrue(TEXT("part sent instantly"), Door->bLastInstant);
+	TestEqual(TEXT("whole-opening call not used"), Door->SetCount, 0);
+	TestEqual(TEXT("only that part opened"),
+		ULevelBuilderRuntimeLibrary::GetActorPartOpenAmount(Door, LevelBuilderTestRig::Leaf), 0.5f);
+	TestEqual(TEXT("other part stays closed"),
+		ULevelBuilderRuntimeLibrary::GetActorPartOpenAmount(Door, LevelBuilderTestRig::Sash), 0.f);
 	return true;
 }
 

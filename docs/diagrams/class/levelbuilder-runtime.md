@@ -11,6 +11,8 @@ classDiagram
     +GetOpeningSpec() FLevelBuilderOpeningSpec
     +SetOpenAmount(Alpha, bInstant)
     +GetOpenAmount() float
+    +SetPartOpenAmount(Part, Alpha, bInstant)
+    +GetPartOpenAmount(Part) float
   }
   class FLevelBuilderOpeningSpec {
     +int32 Version
@@ -40,15 +42,18 @@ classDiagram
     +Toggle()
     #BeginPlay()
     #TickComponent(Dt)
-    -ResolveParts() bool
-    -TArray~FResolvedPart~ Parts
-    -float Current
-    -float Target
+    -BuildPartStates()
+    -ResolveParts()
+    -MoveParts(Only, Alpha, bInstant)
+    -ComputeState() ELevelBuilderOpenState
+    -TArray~FPartState~ PartStates
   }
   class ULevelBuilderRuntimeLibrary {
     +FindOpening(Actor) UObject
     +SetActorOpenAmount(Actor, Alpha, bInstant) bool
     +GetActorOpenAmount(Actor) float
+    +SetActorPartOpenAmount(Actor, Part, Alpha, bInstant) bool
+    +GetActorPartOpenAmount(Actor, Part) float
     +FindPartComponent(Actor, Name) USceneComponent
     +EvaluateMotion(Motion, Closed, Alpha) FTransform
   }

@@ -61,8 +61,7 @@ void ULevelBuilderOpeningComponent::Toggle()
 void ULevelBuilderOpeningComponent::ApplyOpeningSpec_Implementation(const FLevelBuilderOpeningSpec& InSpec)
 {
 	Spec = InSpec;
-	Parts.Reset();
-	bPartsResolved = false;
+	BuildPartStates();
 }
 
 FLevelBuilderOpeningSpec ULevelBuilderOpeningComponent::GetOpeningSpec_Implementation() const
@@ -72,12 +71,50 @@ FLevelBuilderOpeningSpec ULevelBuilderOpeningComponent::GetOpeningSpec_Implement
 
 float ULevelBuilderOpeningComponent::GetOpenAmount_Implementation() const
 {
-	return Current;
+	float Max = 0.f;
+	for (const FPartState& Part : PartStates)
+	{
+		Max = FMath::Max(Max, Part.Current);
+	}
+	return Max;
 }
 
 void ULevelBuilderOpeningComponent::SetOpenAmount_Implementation(float Alpha, bool bInstant)
 {
-	Target = FMath::Clamp(Alpha, 0.f, 1.f);
+	MoveParts(NAME_None, Alpha, bInstant);
+}
+
+void ULevelBuilderOpeningComponent::SetPartOpenAmount_Implementation(FName ComponentName, float Alpha, bool bInstant)
+{
+	const FLevelBuilderPartSpec* Part = FindSpecPart(ComponentName);
+	if (!Part)
+	{
+		UE_LOG(LogLevelBuilder, Warning, TEXT("%s: part '%s' not in spec, ignored"), *GetNameSafe(GetOwner()),
+			*ComponentName.ToString());
+		return;
+	}
+	if (Part->Motion.Type == ELevelBuilderMotionType::None)
+	{
+		UE_LOG(LogLevelBuilder, Warning, TEXT("%s: part '%s' does not move, ignored"), *GetNameSafe(GetOwner()),
+			*ComponentName.ToString());
+		return;
+	}
+	MoveParts(ComponentName, Alpha, bInstant);
+}
+
+float ULevelBuilderOpeningComponent::GetPartOpenAmount_Implementation(FName ComponentName) const
+{
+	if (const FPartState* Part = FindState(ComponentName))
+	{
+		return Part->Current;
+	}
+	// 상태를 아직 만들지 않았거나(저장된 BP 스폰 직후) 움직이지 않는 부품: 명세에 있으면 0
+	return FindSpecPart(ComponentName) ? 0.f : -1.f;
+}
+
+void ULevelBuilderOpeningComponent::MoveParts(FName Only, float Alpha, bool bInstant)
+{
+	EnsurePartStates();
 	if (!bPartsResolved)
 	{
 		ResolveParts();
@@ -86,21 +123,27 @@ void ULevelBuilderOpeningComponent::SetOpenAmount_Implementation(float Alpha, bo
 	// 에디터 월드는 틱이 돌지 않으므로 보간 요청도 바로 적용한다
 	const UWorld* World = GetWorld();
 	const bool bCanTick = World && World->IsGameWorld();
-	if (bInstant || !bCanTick || FMath::IsNearlyEqual(Current, Target))
+	const float Target = FMath::Clamp(Alpha, 0.f, 1.f);
+	for (FPartState& Part : PartStates)
 	{
-		Current = Target;
-		ApplyPose();
-		SetComponentTickEnabled(false);
-		SetState(Current > 0.f ? ELevelBuilderOpenState::Open : ELevelBuilderOpenState::Closed);
-		return;
+		if (!Only.IsNone() && Part.Name != Only)
+		{
+			continue;
+		}
+		Part.Target = Target;
+		if (bInstant || !bCanTick || FMath::IsNearlyEqual(Part.Current, Part.Target))
+		{
+			Part.Current = Part.Target;
+		}
 	}
-	SetState(Target > Current ? ELevelBuilderOpenState::Opening : ELevelBuilderOpenState::Closing);
-	SetComponentTickEnabled(true);
+	ApplyPose();
+	RefreshTickAndState();
 }
 
 void ULevelBuilderOpeningComponent::BeginPlay()
 {
 	Super::BeginPlay();
+	EnsurePartStates();
 	ResolveParts();
 	ApplyPose();
 }
@@ -109,60 +152,124 @@ void ULevelBuilderOpeningComponent::TickComponent(float DeltaTime, ELevelTick Ti
 {
 	Super::TickComponent(DeltaTime, TickType, ThisTickFunction);
 
-	Current = FMath::FInterpConstantTo(Current, Target, DeltaTime, GetEffectiveOpenSpeed());
-	if (FMath::IsNearlyEqual(Current, Target, KINDA_SMALL_NUMBER))
+	const float Speed = GetEffectiveOpenSpeed();
+	for (FPartState& Part : PartStates)
 	{
-		Current = Target;
+		if (Part.Current == Part.Target)
+		{
+			continue;
+		}
+		Part.Current = FMath::FInterpConstantTo(Part.Current, Part.Target, DeltaTime, Speed);
+		if (FMath::IsNearlyEqual(Part.Current, Part.Target, KINDA_SMALL_NUMBER))
+		{
+			Part.Current = Part.Target;
+		}
 	}
 	ApplyPose();
-	if (Current == Target)
+	RefreshTickAndState();
+}
+
+#if WITH_EDITOR
+void ULevelBuilderOpeningComponent::PostEditChangeProperty(FPropertyChangedEvent& PropertyChangedEvent)
+{
+	Super::PostEditChangeProperty(PropertyChangedEvent);
+	if (PropertyChangedEvent.GetMemberPropertyName() == GET_MEMBER_NAME_CHECKED(ULevelBuilderOpeningComponent, Spec))
 	{
-		SetComponentTickEnabled(false);
-		SetState(Current > 0.f ? ELevelBuilderOpenState::Open : ELevelBuilderOpenState::Closed);
+		BuildPartStates();
+	}
+}
+#endif
+
+void ULevelBuilderOpeningComponent::BuildPartStates()
+{
+	TArray<FPartState> Old = MoveTemp(PartStates);
+	PartStates.Reset();
+	for (const FLevelBuilderPartSpec& Part : Spec.Parts)
+	{
+		// 같은 이름이 두 번 있으면 처음 것만 쓴다(FindSpecPart 와 같은 규칙)
+		if (Part.Motion.Type == ELevelBuilderMotionType::None || FindState(Part.ComponentName))
+		{
+			continue;
+		}
+		FPartState& New = PartStates.AddDefaulted_GetRef();
+		New.Name = Part.ComponentName;
+		New.Motion = Part.Motion;
+		if (const FPartState* Prev = Old.FindByPredicate([&Part](const FPartState& S) { return S.Name == Part.ComponentName; }))
+		{
+			New.Current = Prev->Current;
+			New.Target = Prev->Target;
+		}
+	}
+	bStatesBuilt = true;
+	bPartsResolved = false;
+}
+
+void ULevelBuilderOpeningComponent::EnsurePartStates()
+{
+	if (!bStatesBuilt)
+	{
+		BuildPartStates();
 	}
 }
 
 void ULevelBuilderOpeningComponent::ResolveParts()
 {
-	Parts.Reset();
 	bPartsResolved = true;
 	AActor* Owner = GetOwner();
-	if (!Owner)
+	for (FPartState& Part : PartStates)
 	{
-		return;
-	}
-	for (const FLevelBuilderPartSpec& Part : Spec.Parts)
-	{
-		if (Part.Motion.Type == ELevelBuilderMotionType::None)
+		Part.Component = nullptr;
+		if (!Owner)
 		{
 			continue;
 		}
-		USceneComponent* Comp = ULevelBuilderRuntimeLibrary::FindPartComponent(Owner, Part.ComponentName);
+		USceneComponent* Comp = ULevelBuilderRuntimeLibrary::FindPartComponent(Owner, Part.Name);
 		if (!Comp)
 		{
 			UE_LOG(LogLevelBuilder, Warning, TEXT("%s: part component '%s' not found, skipped"), *Owner->GetName(),
-				*Part.ComponentName.ToString());
+				*Part.Name.ToString());
 			continue;
 		}
-		Parts.Add({Comp, ClosedTransformOf(Comp), Part.Motion});
+		Part.Component = Comp;
+		Part.Closed = ClosedTransformOf(Comp);
 	}
 }
 
 void ULevelBuilderOpeningComponent::ApplyPose()
 {
-	for (const FResolvedPart& Part : Parts)
+	for (const FPartState& Part : PartStates)
 	{
 		USceneComponent* Comp = Part.Component.Get();
 		if (!Comp)
 		{
 			continue;
 		}
-		const FTransform Want = Part.Motion.Evaluate(Part.Closed, Current);
+		const FTransform Want = Part.Motion.Evaluate(Part.Closed, Part.Current);
 		if (!Comp->GetRelativeTransform().Equals(Want, 1e-3))
 		{
 			Comp->SetRelativeTransform(Want);
 		}
 	}
+}
+
+void ULevelBuilderOpeningComponent::RefreshTickAndState()
+{
+	const bool bMoving = PartStates.ContainsByPredicate([](const FPartState& P) { return P.Current != P.Target; });
+	SetComponentTickEnabled(bMoving);
+	SetState(ComputeState());
+}
+
+ELevelBuilderOpenState ULevelBuilderOpeningComponent::ComputeState() const
+{
+	if (PartStates.ContainsByPredicate([](const FPartState& P) { return P.Target > P.Current; }))
+	{
+		return ELevelBuilderOpenState::Opening;
+	}
+	if (PartStates.ContainsByPredicate([](const FPartState& P) { return P.Target < P.Current; }))
+	{
+		return ELevelBuilderOpenState::Closing;
+	}
+	return GetOpenAmount_Implementation() > 0.f ? ELevelBuilderOpenState::Open : ELevelBuilderOpenState::Closed;
 }
 
 void ULevelBuilderOpeningComponent::SetState(ELevelBuilderOpenState NewState)
@@ -173,4 +280,14 @@ void ULevelBuilderOpeningComponent::SetState(ELevelBuilderOpenState NewState)
 	}
 	State = NewState;
 	OnOpenStateChanged.Broadcast(NewState);
+}
+
+const ULevelBuilderOpeningComponent::FPartState* ULevelBuilderOpeningComponent::FindState(FName Name) const
+{
+	return PartStates.FindByPredicate([Name](const FPartState& P) { return P.Name == Name; });
+}
+
+const FLevelBuilderPartSpec* ULevelBuilderOpeningComponent::FindSpecPart(FName Name) const
+{
+	return Spec.Parts.FindByPredicate([Name](const FLevelBuilderPartSpec& P) { return P.ComponentName == Name; });
 }

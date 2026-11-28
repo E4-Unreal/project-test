@@ -48,6 +48,29 @@ float ULevelBuilderRuntimeLibrary::GetActorOpenAmount(AActor* Actor)
 	return ILevelBuilderOpening::Execute_GetOpenAmount(Impl);
 }
 
+bool ULevelBuilderRuntimeLibrary::SetActorPartOpenAmount(AActor* Actor, FName Part, float Alpha, bool bInstant)
+{
+	UObject* Impl = FindOpening(Actor);
+	if (!Impl)
+	{
+		return false;
+	}
+	FEditorScriptExecutionGuard ScriptGuard;
+	ILevelBuilderOpening::Execute_SetPartOpenAmount(Impl, Part, Alpha, bInstant);
+	return true;
+}
+
+float ULevelBuilderRuntimeLibrary::GetActorPartOpenAmount(AActor* Actor, FName Part)
+{
+	UObject* Impl = FindOpening(Actor);
+	if (!Impl)
+	{
+		return -1.f;
+	}
+	FEditorScriptExecutionGuard ScriptGuard;
+	return ILevelBuilderOpening::Execute_GetPartOpenAmount(Impl, Part);
+}
+
 bool ULevelBuilderRuntimeLibrary::GetActorOpeningSpec(AActor* Actor, FLevelBuilderOpeningSpec& OutSpec)
 {
 	OutSpec = FLevelBuilderOpeningSpec();

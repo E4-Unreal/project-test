@@ -67,7 +67,14 @@ void ALevelBuilderOpeningDriver::Tick(float DeltaSeconds)
 	}
 	for (const TWeakObjectPtr<AActor>& Target : Targets)
 	{
-		ULevelBuilderRuntimeLibrary::SetActorOpenAmount(Target.Get(), OpenAmount, true);
+		if (TargetPart.IsNone())
+		{
+			ULevelBuilderRuntimeLibrary::SetActorOpenAmount(Target.Get(), OpenAmount, true);
+		}
+		else
+		{
+			ULevelBuilderRuntimeLibrary::SetActorPartOpenAmount(Target.Get(), TargetPart, OpenAmount, true);
+		}
 	}
 	LastSent = OpenAmount;
 }

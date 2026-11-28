@@ -9,6 +9,7 @@ classDiagram
     <<TestTools>>
     +float OpenAmount
     +FName TargetTag
+    +FName TargetPart
     +float FindTimeoutSeconds
     #BeginPlay()
     #Tick(Dt)
@@ -27,11 +28,13 @@ classDiagram
     <<TestTools>>
     +LastSpec
     +LastAlpha
+    +LastPart
+    +LastPartAlpha
   }
   class ILevelBuilderOpening {
     <<interface>>
   }
-  ALevelBuilderOpeningDriver ..> ILevelBuilderOpening : SetActorOpenAmount
+  ALevelBuilderOpeningDriver ..> ILevelBuilderOpening : SetActorOpenAmount 또는 SetActorPartOpenAmount
   FOpeningContractTest ..> ILevelBuilderOpening : 구현체 자동 찾기·검사
   ILevelBuilderOpening <|.. ALevelBuilderTestDoubleOpening
 ```

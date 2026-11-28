@@ -5,7 +5,7 @@
 - 계획: 렌더 설정 확정 + LevelBuilder 플러그인(2026-11-28 승인, 인계 파일 `test-levelbuilder-20261128-225601.md`)
 - 규칙 명세: 없음. 계약은 `Test/Plugins/LevelBuilder/Source/LevelBuilderRuntime/Public/LevelBuilderOpeningContract.h` 의 주석과
   계약 검사(`LevelBuilder.Contract.*`)가 대신한다.
-- 작업: 계획의 커밋 단위. T3 런타임·TestTools, T4 에디터 빌더, T7 여닫이 구동 액터, T8 테스트 실행기.
+- 작업: 계획의 커밋 단위. T3 런타임·TestTools, T4 에디터 빌더, T7 여닫이 구동 액터, T8 테스트 실행기, T9 부품별 여닫기.
 
 ## 결정
 
@@ -57,3 +57,6 @@
 - 2026-11-28 T4: 에디터 모듈(명세·설정·BP 빌더·레벨 빌더)
 - 2026-11-29 T7: 여닫이 구동 액터
 - 2026-11-29 T8: 테스트 실행기(bench·record, 커맨드릿, Tools 메뉴)
+- 2026-11-29 T9: 부품별 여닫기. ILevelBuilderOpening 에 SetPartOpenAmount·GetPartOpenAmount(BlueprintNativeEvent) 추가,
+  기본 컴포넌트·대역이 움직이는 부품마다 열린 정도를 둔다. 도우미 SetActorPartOpenAmount·GetActorPartOpenAmount,
+  구동 액터 TargetPart. 새 타입은 없다(기존 행 그대로).

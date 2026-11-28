@@ -234,6 +234,14 @@ namespace LevelBuilderContract
 
 		const FLevelBuilderPartSpec& Leaf = Spec.Parts[0];
 		const FLevelBuilderPartSpec& Sash = Spec.Parts[1];
+		const FName Unknown(TEXT("NoSuchPart"));
+		auto PartAmount = [Actor](FName Name) { return ULevelBuilderRuntimeLibrary::GetActorPartOpenAmount(Actor, Name); };
+
+		// 부품 상태는 명세를 받은 순간부터 있다(Set 전에도 0)
+		Test.TestNearlyEqual(TEXT("leaf amount before any set"), PartAmount(Leaf.ComponentName), 0.f, 0.001f);
+		Test.TestNearlyEqual(TEXT("sash amount before any set"), PartAmount(Sash.ComponentName), 0.f, 0.001f);
+		Test.TestNearlyEqual(TEXT("unknown part amount is -1"), PartAmount(Unknown), -1.f, 0.001f);
+		Test.TestNearlyEqual(TEXT("fixed part amount is 0"), PartAmount(LevelBuilderTestRig::Frame), 0.f, 0.001f);
 		auto CheckPose = [&](float Alpha, const TCHAR* What)
 		{
 			PartAt(Test, Actor, Leaf, LevelBuilderTestRig::LeafClosed(), Alpha, What);
@@ -262,6 +270,47 @@ namespace LevelBuilderContract
 		Test.TestNearlyEqual(TEXT("interpolated open reaches 1 within 10 s"),
 			ULevelBuilderRuntimeLibrary::GetActorOpenAmount(Actor), 1.f, 0.001f);
 		CheckPose(1.f, TEXT("interpolated open"));
+
+		// 부품별: 한 부품만 열고, 다른 부품은 닫힌 자세 그대로
+		ULevelBuilderRuntimeLibrary::SetActorOpenAmount(Actor, 0.f, true);
+		ULevelBuilderRuntimeLibrary::SetActorPartOpenAmount(Actor, Leaf.ComponentName, 1.f, true);
+		Test.TestNearlyEqual(TEXT("part open: leaf 1"), PartAmount(Leaf.ComponentName), 1.f, 0.001f);
+		Test.TestNearlyEqual(TEXT("part open: sash 0"), PartAmount(Sash.ComponentName), 0.f, 0.001f);
+		Test.TestNearlyEqual(TEXT("part open: whole amount is the max"),
+			ULevelBuilderRuntimeLibrary::GetActorOpenAmount(Actor), 1.f, 0.001f);
+		PartAt(Test, Actor, Leaf, LevelBuilderTestRig::LeafClosed(), 1.f, TEXT("leaf alone open"));
+		PartAt(Test, Actor, Sash, LevelBuilderTestRig::SashClosed(), 0.f, TEXT("leaf alone open"));
+
+		ULevelBuilderRuntimeLibrary::SetActorPartOpenAmount(Actor, Sash.ComponentName, 0.5f, true);
+		Test.TestNearlyEqual(TEXT("second part: sash 0.5"), PartAmount(Sash.ComponentName), 0.5f, 0.001f);
+		Test.TestNearlyEqual(TEXT("second part: leaf kept 1"), PartAmount(Leaf.ComponentName), 1.f, 0.001f);
+		PartAt(Test, Actor, Sash, LevelBuilderTestRig::SashClosed(), 0.5f, TEXT("sash half"));
+
+		ULevelBuilderRuntimeLibrary::SetActorOpenAmount(Actor, 0.25f, true);
+		Test.TestNearlyEqual(TEXT("whole set reaches leaf"), PartAmount(Leaf.ComponentName), 0.25f, 0.001f);
+		Test.TestNearlyEqual(TEXT("whole set reaches sash"), PartAmount(Sash.ComponentName), 0.25f, 0.001f);
+
+		// 모르는 부품·고정 부품 Set 은 무시(경고 문구는 구현마다 달라 판정하지 않는다)
+		Test.AddExpectedMessage(Unknown.ToString(), ELogVerbosity::Warning, EAutomationExpectedMessageFlags::Contains, -1);
+		Test.AddExpectedMessage(LevelBuilderTestRig::Frame.ToString(), ELogVerbosity::Warning,
+			EAutomationExpectedMessageFlags::Contains, -1);
+		ULevelBuilderRuntimeLibrary::SetActorPartOpenAmount(Actor, Unknown, 1.f, true);
+		ULevelBuilderRuntimeLibrary::SetActorPartOpenAmount(Actor, LevelBuilderTestRig::Frame, 1.f, true);
+		Test.TestNearlyEqual(TEXT("ignored sets: fixed part still 0"), PartAmount(LevelBuilderTestRig::Frame), 0.f, 0.001f);
+		Test.TestNearlyEqual(TEXT("ignored sets: leaf kept"), PartAmount(Leaf.ComponentName), 0.25f, 0.001f);
+		CheckPose(0.25f, TEXT("after ignored part sets"));
+
+		// 부품별 보간: 그 부품만 10 s 안에 도달, 다른 부품은 그대로
+		ULevelBuilderRuntimeLibrary::SetActorOpenAmount(Actor, 0.f, true);
+		ULevelBuilderRuntimeLibrary::SetActorPartOpenAmount(Actor, Sash.ComponentName, 1.f, false);
+		for (float T = 0.f; T < MaxInterpSeconds && PartAmount(Sash.ComponentName) < 1.f - 1e-3f; T += TickSeconds)
+		{
+			W.Tick(TickSeconds);
+		}
+		Test.TestNearlyEqual(TEXT("interpolated part open reaches 1"), PartAmount(Sash.ComponentName), 1.f, 0.001f);
+		Test.TestNearlyEqual(TEXT("interpolated part open: leaf stays 0"), PartAmount(Leaf.ComponentName), 0.f, 0.001f);
+		PartAt(Test, Actor, Sash, LevelBuilderTestRig::SashClosed(), 1.f, TEXT("sash alone interpolated"));
+		PartAt(Test, Actor, Leaf, LevelBuilderTestRig::LeafClosed(), 0.f, TEXT("sash alone interpolated"));
 
 		// 명세에 액터에 없는 부품이 있어도 크래시 없이 나머지가 움직인다
 		ULevelBuilderRuntimeLibrary::SetActorOpenAmount(Actor, 0.f, true);
@@ -309,6 +358,36 @@ namespace LevelBuilderContract
 				Closed.Add(Part.ComponentName, Comp->GetRelativeTransform());
 			}
 		}
+		// 저장된 BP 를 스폰한 직후(ApplyOpeningSpec 이 다시 불리지 않음)에도 부품 상태가 0 이다
+		TArray<const FLevelBuilderPartSpec*> Moving;
+		for (const FLevelBuilderPartSpec& Part : Spec.Parts)
+		{
+			Test.TestNearlyEqual(*FString::Printf(TEXT("part '%s' amount 0 after spawn"), *Part.ComponentName.ToString()),
+				ULevelBuilderRuntimeLibrary::GetActorPartOpenAmount(Actor, Part.ComponentName), 0.f, 0.001f);
+			if (Part.Motion.Type != ELevelBuilderMotionType::None)
+			{
+				Moving.Add(&Part);
+			}
+		}
+
+		// 움직이는 부품이 둘 이상이면 하나씩만 열어 나머지가 닫힌 자세 그대로인지 본다
+		if (Moving.Num() >= 2)
+		{
+			for (const FLevelBuilderPartSpec* Opened : Moving)
+			{
+				const FString What = FString::Printf(TEXT("only '%s' open"), *Opened->ComponentName.ToString());
+				ULevelBuilderRuntimeLibrary::SetActorPartOpenAmount(Actor, Opened->ComponentName, 1.f, true);
+				for (const FLevelBuilderPartSpec* Part : Moving)
+				{
+					if (const FTransform* C = Closed.Find(Part->ComponentName))
+					{
+						PartAt(Test, Actor, *Part, *C, Part == Opened ? 1.f : 0.f, What);
+					}
+				}
+				ULevelBuilderRuntimeLibrary::SetActorPartOpenAmount(Actor, Opened->ComponentName, 0.f, true);
+			}
+		}
+
 		ULevelBuilderRuntimeLibrary::SetActorOpenAmount(Actor, 1.f, true);
 		for (const FLevelBuilderPartSpec& Part : Spec.Parts)
 		{

@@ -20,6 +20,7 @@ classDiagram
     class ALevelBuilderOpeningDriver {
       +float OpenAmount
       +FName TargetTag
+      +FName TargetPart
     }
     class ALevelBuilderTestDoubleOpening
     class FOpeningContractTest
@@ -30,6 +31,8 @@ classDiagram
       +ApplyOpeningSpec(Spec)
       +SetOpenAmount(Alpha, bInstant)
       +GetOpenAmount() float
+      +SetPartOpenAmount(Part, Alpha, bInstant)
+      +GetPartOpenAmount(Part) float
       +GetOpeningSpec() Spec
     }
     class FLevelBuilderOpeningSpec
@@ -41,6 +44,7 @@ classDiagram
     class ULevelBuilderRuntimeLibrary {
       +FindOpening(Actor)
       +SetActorOpenAmount(Actor, Alpha, bInstant)
+      +SetActorPartOpenAmount(Actor, Part, Alpha, bInstant)
       +FindPartComponent(Actor, Name)
       +EvaluateMotion(Motion, Closed, Alpha)
     }
@@ -53,7 +57,7 @@ classDiagram
   ILevelBuilderOpening <|.. ULevelBuilderOpeningComponent : 기본 구현
   ULevelBuilderOpeningComponent *-- FLevelBuilderOpeningSpec : 저장
   ULevelBuilderRuntimeLibrary ..> ILevelBuilderOpening : 구현체 찾아 호출
-  ALevelBuilderOpeningDriver ..> ULevelBuilderRuntimeLibrary : 값이 바뀐 틱에 SetActorOpenAmount
+  ALevelBuilderOpeningDriver ..> ULevelBuilderRuntimeLibrary : 값이 바뀐 틱에 SetActor(Part)OpenAmount
   ILevelBuilderOpening <|.. ALevelBuilderTestDoubleOpening : 테스트 대역
   FOpeningContractTest ..> ILevelBuilderOpening : 구현체 자동 찾기·검사
 ```

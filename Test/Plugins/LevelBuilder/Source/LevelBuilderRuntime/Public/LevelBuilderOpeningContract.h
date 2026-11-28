@@ -126,6 +126,12 @@ class ULevelBuilderOpening : public UInterface
  * 액터만 알 때는 ULevelBuilderRuntimeLibrary::SetActorOpenAmount 가 구현체를 찾아 부른다.
  *
  * 실패 방식(모든 함수 공통): 명세의 부품을 액터에서 찾지 못하면 경고 로그만 남기고 그 부품을 건너뛴다. 크래시하지 않는다.
+ *
+ * 열린 정도는 움직이는 부품(명세 Parts 중 Motion.Type 이 None 아닌 것)마다 따로 있다.
+ * - 부품 상태는 명세를 받는 순간부터 있다(모두 0). 부품 컴포넌트를 찾기 전·스폰 직후·에디터 월드에서도 Get 은 0 이다.
+ * - SetOpenAmount 는 모든 움직이는 부품을 같은 값으로, SetPartOpenAmount 는 그 부품만 바꾼다.
+ * - GetOpenAmount 는 움직이는 부품 열린 정도의 최댓값(움직이는 부품이 없으면 0).
+ * (2026-11-29 부품별 여닫기 추가. 명세 구조체 Version 은 그대로 1)
  */
 class LEVELBUILDERRUNTIME_API ILevelBuilderOpening
 {
@@ -144,14 +150,31 @@ public:
 	FLevelBuilderOpeningSpec GetOpeningSpec() const;
 
 	/**
-	 * 연다. Alpha 0 은 닫힘, 1 은 열림이고 범위 밖 값은 잘라 쓴다.
+	 * 모든 움직이는 부품을 같은 값으로 연다. Alpha 0 은 닫힘, 1 은 열림이고 범위 밖 값은 잘라 쓴다.
 	 * bInstant 면 그 자리로 바로 가고, 아니면 구현 방식대로(보간·애니메이션) 움직인다.
 	 * 에디터 월드(BeginPlay 전)에서 불려도 bInstant 는 바로 적용돼야 한다(검사·촬영이 쓴다).
 	 */
 	UFUNCTION(BlueprintCallable, BlueprintNativeEvent, Category = "LevelBuilder")
 	void SetOpenAmount(float Alpha, bool bInstant);
 
-	/** 지금 열린 정도(0~1) */
+	/** 움직이는 부품 열린 정도의 최댓값(0~1). 움직이는 부품이 없으면 0 */
 	UFUNCTION(BlueprintCallable, BlueprintNativeEvent, Category = "LevelBuilder")
 	float GetOpenAmount() const;
+
+	/**
+	 * 부품 하나만 연다(ComponentName 은 명세 Parts 의 이름). Alpha·bInstant 는 SetOpenAmount 와 같고 다른 부품은 그대로 둔다.
+	 * - 명세에 없는 이름: 경고 로그 후 무시
+	 * - 움직이지 않는 부품(Motion.Type None, 예: Frame·Glass): 경고 로그 후 무시
+	 */
+	UFUNCTION(BlueprintCallable, BlueprintNativeEvent, Category = "LevelBuilder")
+	void SetPartOpenAmount(FName ComponentName, float Alpha, bool bInstant);
+
+	/**
+	 * 부품 하나의 열린 정도(0~1).
+	 * - 명세에 없는 이름: -1
+	 * - 움직이지 않는 부품: 0
+	 * - 아직 Set 을 부르지 않은 움직이는 부품(스폰 직후·에디터 월드 포함): 0
+	 */
+	UFUNCTION(BlueprintCallable, BlueprintNativeEvent, Category = "LevelBuilder")
+	float GetPartOpenAmount(FName ComponentName) const;
 };

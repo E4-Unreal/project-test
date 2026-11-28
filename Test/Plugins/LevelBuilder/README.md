@@ -23,8 +23,10 @@ class ILevelBuilderOpening
 {
     void ApplyOpeningSpec(const FLevelBuilderOpeningSpec& Spec);   // 빌드 때 BP 기본값에서 한 번. 구현체가 저장한다
     FLevelBuilderOpeningSpec GetOpeningSpec() const;               // 저장한 명세
-    void SetOpenAmount(float Alpha, bool bInstant);                // 0 닫힘 ~ 1 열림, 범위 밖은 잘라 쓴다
-    float GetOpenAmount() const;
+    void SetOpenAmount(float Alpha, bool bInstant);                // 모든 움직이는 부품을 같은 값으로. 0 닫힘 ~ 1 열림, 범위 밖은 잘라 쓴다
+    float GetOpenAmount() const;                                   // 움직이는 부품 열린 정도의 최댓값
+    void SetPartOpenAmount(FName ComponentName, float Alpha, bool bInstant);  // 그 부품만(다른 부품은 그대로)
+    float GetPartOpenAmount(FName ComponentName) const;
 };
 ```
 
@@ -32,6 +34,14 @@ class ILevelBuilderOpening
   `ULevelBuilderRuntimeLibrary::SetActorOpenAmount(Actor, Alpha, bInstant)` 를 쓴다(액터 자신 또는 구현한 첫 컴포넌트를 찾는다,
   에디터 월드에서도 블루프린트 구현이 실행된다). Python: `unreal.LevelBuilderRuntimeLibrary.set_actor_open_amount(actor, 1.0, True)`.
 - 실패 방식: 명세의 부품 컴포넌트를 찾지 못하면 경고 로그(`part component '<이름>' not found, skipped`)만 남기고 건너뛴다.
+- 부품별 여닫기(2026-11-29 추가. 명세 `Version` 은 그대로 1, 게임 구현은 두 함수를 더 구현해야 한다):
+  - 열린 정도는 움직이는 부품(`Motion.Type` 이 `None` 아닌 것)마다 따로 있고, 명세를 받는 순간부터 0 으로 있다.
+    저장된 BP 를 스폰한 직후·에디터 월드에서 Set 전에 불러도 `GetPartOpenAmount` 는 0 이다.
+  - 명세에 없는 이름: `SetPartOpenAmount` 는 경고 후 무시, `GetPartOpenAmount` 는 -1.
+  - 움직이지 않는 부품(Frame·Glass): `SetPartOpenAmount` 는 경고 후 무시, `GetPartOpenAmount` 는 0.
+  - 도우미: `SetActorPartOpenAmount(Actor, Part, Alpha, bInstant)`·`GetActorPartOpenAmount(Actor, Part)`(구현체가 없으면 false·-1).
+  - 기본 컴포넌트의 전체 상태: Target > Current 인 부품이 있으면 Opening, 아니고 Target < Current 인 부품이 있으면 Closing,
+    모두 도달했으면 최댓값 > 0 이면 Open, 아니면 Closed. `Toggle()` 은 Open·Opening 이면 전체 닫기, 아니면 전체 열기.
 - 동작(`FLevelBuilderMotion`): `Rotate` 는 부품 로컬 축(원점 = 경첩)으로 `닫힌 회전 * FQuat(Axis, OpenAngleDeg × Alpha)`,
   `Slide` 는 부품 로컬 방향 `OpenOffsetCm × Alpha` 이동이다. FRotator yaw +θ 는 `Axis (0,0,1)`·`+θ`, roll +θ 는 `Axis (1,0,0)`·`−θ`.
 - 명세에는 `Version` 이 있고 필드는 추가만 한다. `Id` 는 BP 유형 이름(BlueprintName)이고, 개구부 하나하나는 액터 태그로 가른다.
@@ -54,13 +64,17 @@ class ILevelBuilderOpening
        virtual void ApplyOpeningSpec_Implementation(const FLevelBuilderOpeningSpec& In) override { Spec = In; }
        virtual FLevelBuilderOpeningSpec GetOpeningSpec_Implementation() const override { return Spec; }
        virtual void SetOpenAmount_Implementation(float Alpha, bool bInstant) override;   // Spec.Parts 의 Motion.Evaluate 로 부품을 옮긴다
-       virtual float GetOpenAmount_Implementation() const override;
+       virtual float GetOpenAmount_Implementation() const override;                       // 움직이는 부품의 최댓값
+       virtual void SetPartOpenAmount_Implementation(FName Part, float Alpha, bool bInstant) override;
+       virtual float GetPartOpenAmount_Implementation(FName Part) const override;
    };
    ```
 
 구현이 맞는지는 계약 검사가 본다: `LevelBuilder.Contract.<클래스>` 가 메모리의 C++ 구현 클래스와 그 계층의 BP, 계약을 직접 더한 BP 를
-자동으로 찾아 열기·닫기·범위 자르기·보간(10 s 안)·없는 부품 건너뛰기를 확인한다. `LevelBuilder.ContractBuilt.<BP>` 는 빌더가 만든
-BP(`/Game/Spaces/**/Blueprints/`)가 저장된 명세대로 열리고 닫히는지 본다(구현체가 없는 BP, 예: PLA 는 대상 아님으로 건너뜀).
+자동으로 찾아 열기·닫기·범위 자르기·보간(10 s 안)·없는 부품 건너뛰기와 부품별 여닫기(Set 전 0, 모르는 부품 -1, 고정 부품 0,
+한 부품만 열기, 부품별 보간, 전체 값은 최댓값)를 확인한다. `LevelBuilder.ContractBuilt.<BP>` 는 빌더가 만든
+BP(`/Game/Spaces/**/Blueprints/`)가 저장된 명세대로 열리고 닫히는지, 스폰 직후 부품 값이 0 인지, 움직이는 부품이 둘 이상이면
+한 부품만 열었을 때 나머지가 닫힌 자세 그대로인지 본다(구현체가 없는 BP, 예: PLA 는 대상 아님으로 건너뜀).
 
 ## 설정
 

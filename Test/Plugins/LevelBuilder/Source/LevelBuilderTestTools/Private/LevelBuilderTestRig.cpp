@@ -9,6 +9,7 @@ namespace LevelBuilderTestRig
 	const FName Leaf(TEXT("TestLeaf"));
 	const FName Sash(TEXT("TestSash"));
 	const FName Missing(TEXT("TestMissing"));
+	const FName Frame(TEXT("TestFrame"));
 
 	FTransform LeafClosed()
 	{
@@ -49,6 +50,7 @@ namespace LevelBuilderTestRig
 	{
 		AddPart(Actor, Leaf, LeafClosed());
 		AddPart(Actor, Sash, SashClosed());
+		AddPart(Actor, Frame, FTransform::Identity);
 	}
 
 	UActorComponent* AddComponent(AActor* Actor, UClass* ComponentClass, FName Name)
@@ -79,6 +81,11 @@ namespace LevelBuilderTestRig
 		SashPart.Motion.Type = ELevelBuilderMotionType::Slide;
 		SashPart.Motion.OpenOffsetCm = FVector(30, 0, 0);
 		Spec.Parts.Add(SashPart);
+
+		FLevelBuilderPartSpec FramePart;
+		FramePart.ComponentName = Frame;
+		FramePart.Role = ELevelBuilderPartRole::Frame;
+		Spec.Parts.Add(FramePart);
 
 		if (bWithMissing)
 		{

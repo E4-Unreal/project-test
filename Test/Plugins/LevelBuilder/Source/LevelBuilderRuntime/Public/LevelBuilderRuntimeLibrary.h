@@ -32,6 +32,14 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "LevelBuilder")
 	static float GetActorOpenAmount(AActor* Actor);
 
+	/** 액터의 구현체에 SetPartOpenAmount(그 부품만) 를 부른다. 구현체가 없으면 false */
+	UFUNCTION(BlueprintCallable, Category = "LevelBuilder")
+	static bool SetActorPartOpenAmount(AActor* Actor, FName Part, float Alpha, bool bInstant);
+
+	/** 액터의 구현체가 알려 주는 부품 하나의 열린 정도. 구현체가 없거나 명세에 없는 부품이면 -1 */
+	UFUNCTION(BlueprintCallable, Category = "LevelBuilder")
+	static float GetActorPartOpenAmount(AActor* Actor, FName Part);
+
 	/** 액터 구현체의 명세. 구현체가 없으면 false 와 빈 명세 */
 	UFUNCTION(BlueprintCallable, Category = "LevelBuilder")
 	static bool GetActorOpeningSpec(AActor* Actor, FLevelBuilderOpeningSpec& OutSpec);

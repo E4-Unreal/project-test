@@ -6,7 +6,8 @@
 
 /**
  * 여닫이 테스트 시퀀스의 구동 액터(테스트 전용). 시퀀서가 OpenAmount 를 키로 움직이면, 값이 바뀐 틱마다
- * TargetTag 를 단 액터에 계약(SetActorOpenAmount, 즉시)으로 전한다. 시간 흐름은 시퀀서가 정한다.
+ * TargetTag 를 단 액터에 계약으로(즉시) 전한다. 시간 흐름은 시퀀서가 정한다.
+ * TargetPart 가 비면 개구부 전체(SetActorOpenAmount), 있으면 그 부품만(SetActorPartOpenAmount) 연다.
  *
  * - 대상은 태그로 찾는다(액터 참조를 저장하지 않음: Level Instance 경계를 넘는 참조는 실행 중에 풀리지 않는다).
  *   Level Instance 는 게임 월드에서 늦게 붙으므로 못 찾으면 틱마다 다시 찾는다.
@@ -31,6 +32,10 @@ public:
 	/** 대상 액터 태그(예: Space.Elem:D1) */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LevelBuilder|Test")
 	FName TargetTag;
+
+	/** 열 부품(명세 Parts 의 이름, 예: LeafL). 비면 개구부 전체 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LevelBuilder|Test")
+	FName TargetPart;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LevelBuilder|Test")
 	float FindTimeoutSeconds = 3.f;
