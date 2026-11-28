@@ -220,7 +220,7 @@ class ShotRunner:
         by_label = {
             a.get_actor_label(): a for a in uc.space_actors(self.paths.space_id)
         }
-        if len(by_label) < len(self.model.placements):
+        if len(by_label) < uc.expected_space_actors(self.model):
             return False
         self.actors = by_label
         unreal.AutomationLibrary.finish_loading_before_screenshot()
@@ -281,15 +281,12 @@ class ShotRunner:
             self._end()
 
     def _set_open_pose(self, opened: bool) -> dict:
-        """모든 문짝·창짝을 모델의 열린 자세로(opened=False 면 되돌림)"""
-        applied = {}
-        sign = 1.0 if opened else -1.0
-        for p in self.model.placements:
-            if p.open is None:
-                continue
-            a = self.actors.get(p.label)
-            applied[p.label] = a is not None and uc.apply_pose(a, p.open, sign)
-        return applied
+        """모든 문·창 BP 를 계약으로 연다(opened=False 면 닫음). 개구부 id → 적용 확인"""
+        by_id = uc.opening_actors(self.paths.space_id)
+        return {
+            oid: oid in by_id and uc.apply_pose(by_id[oid], opened)
+            for oid in sorted(self.model.units)
+        }
 
     def _apply_hide(self, hide: tuple) -> dict:
         """hide 의 그룹만 숨기고 나머지 그룹은 켬. 그룹별 바뀐 액터 수"""
@@ -710,7 +707,7 @@ class GhostRunner:
                 by_label = {
                     a.get_actor_label(): a for a in uc.space_actors(self.paths.space_id)
                 }
-                if len(by_label) < len(self.model.placements):
+                if len(by_label) < uc.expected_space_actors(self.model):
                     return
                 self.actors = by_label
                 unreal.AutomationLibrary.finish_loading_before_screenshot()

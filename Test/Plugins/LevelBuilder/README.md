@@ -1,0 +1,143 @@
+# LevelBuilder
+
+모델링 파일(FBX)과 배치 명세(JSON)를 받아, 고정 건물은 Packed Level Actor 로 묶고 문·창은 여닫는 블루프린트 액터로 만든 뒤
+둘을 조립한 레벨(Level Instance 로 쓰는 맵)을 만드는 언리얼 플러그인이다. 공간 파이프라인(`levelbuilder/`)이 쓰지만
+공간 이름·게임 코드에 기대지 않는다.
+
+## 모듈
+
+| 모듈 | 종류 | 맡는 일 |
+|---|---|---|
+| `LevelBuilderRuntime` | Runtime | 문·창 계약(`ILevelBuilderOpening`, 명세 구조체, 동작 계산), 구현체 찾기·호출 도우미(`ULevelBuilderRuntimeLibrary`), 기본 구현 컴포넌트(`ULevelBuilderOpeningComponent`) |
+| `LevelBuilderEditor` | Editor | 조립 명세 읽기·검증, 메시 임포터, 문·창 BP 빌더(`UOpeningBlueprintBuilder`), 레벨 빌더(`ULevelBuilder`), 프로젝트 설정 |
+| `LevelBuilderTestTools` | DeveloperTool | 테스트 전용: 테스트 월드, 테스트 대역(`ALevelBuilderTestDoubleOpening`), 계약 검사. 개발 빌드·`-game` 실행에는 들어가고 Shipping 에서는 빠진다 |
+
+의존은 Editor·TestTools → Runtime 한 방향이다. 게임이 보는 헤더는 `LevelBuilderOpeningContract.h` 하나다.
+
+## 문·창 계약
+
+```cpp
+// LevelBuilderOpeningContract.h
+UINTERFACE(MinimalAPI, Blueprintable) class ULevelBuilderOpening : public UInterface { ... };
+class ILevelBuilderOpening
+{
+    void ApplyOpeningSpec(const FLevelBuilderOpeningSpec& Spec);   // 빌드 때 BP 기본값에서 한 번. 구현체가 저장한다
+    FLevelBuilderOpeningSpec GetOpeningSpec() const;               // 저장한 명세
+    void SetOpenAmount(float Alpha, bool bInstant);                // 0 닫힘 ~ 1 열림, 범위 밖은 잘라 쓴다
+    float GetOpenAmount() const;
+};
+```
+
+- 모두 BlueprintNativeEvent 다. 부르는 쪽은 `ILevelBuilderOpening::Execute_SetOpenAmount(Obj, …)` 를 쓰거나, 액터만 알면
+  `ULevelBuilderRuntimeLibrary::SetActorOpenAmount(Actor, Alpha, bInstant)` 를 쓴다(액터 자신 또는 구현한 첫 컴포넌트를 찾는다,
+  에디터 월드에서도 블루프린트 구현이 실행된다). Python: `unreal.LevelBuilderRuntimeLibrary.set_actor_open_amount(actor, 1.0, True)`.
+- 실패 방식: 명세의 부품 컴포넌트를 찾지 못하면 경고 로그(`part component '<이름>' not found, skipped`)만 남기고 건너뛴다.
+- 동작(`FLevelBuilderMotion`): `Rotate` 는 부품 로컬 축(원점 = 경첩)으로 `닫힌 회전 * FQuat(Axis, OpenAngleDeg × Alpha)`,
+  `Slide` 는 부품 로컬 방향 `OpenOffsetCm × Alpha` 이동이다. FRotator yaw +θ 는 `Axis (0,0,1)`·`+θ`, roll +θ 는 `Axis (1,0,0)`·`−θ`.
+- 명세에는 `Version` 이 있고 필드는 추가만 한다. `Id` 는 BP 유형 이름(BlueprintName)이고, 개구부 하나하나는 액터 태그로 가른다.
+
+### 게임 쪽 구현 두 가지
+
+부모 클래스는 게임마다 정해질 수 있으므로(설정으로 바꾼다), 계약은 액터든 컴포넌트든 구현하면 된다.
+
+1. **컴포넌트 방식(기본)**: 문·창 BP 에 `ULevelBuilderOpeningComponent` 를 붙인다(빌더가 설정대로 붙인다).
+   게임은 `Open()`·`Close()`·`Toggle()` 이나 `OnOpenStateChanged` 를 쓴다. 입력·상호작용 트리거는 게임이 만든다.
+   자기 컴포넌트를 쓰려면 `UActorComponent` 를 상속해 계약을 구현하고 설정 `OpeningComponentClass` 로 지정한다.
+2. **액터 방식**: 게임의 문 부모 클래스가 계약을 직접 구현한다. 설정 `DoorParentClass`·`WindowParentClass` 를 그 클래스로,
+   `OpeningComponentClass` 는 비운다. 빌더는 생성 BP 의 CDO 에 명세를 넘긴다.
+
+   ```cpp
+   UCLASS() class AMyDoor : public AActor, public ILevelBuilderOpening
+   {
+       GENERATED_BODY()
+       UPROPERTY() FLevelBuilderOpeningSpec Spec;   // 저장해야 BP 컴파일·저장 뒤에도 남는다
+       virtual void ApplyOpeningSpec_Implementation(const FLevelBuilderOpeningSpec& In) override { Spec = In; }
+       virtual FLevelBuilderOpeningSpec GetOpeningSpec_Implementation() const override { return Spec; }
+       virtual void SetOpenAmount_Implementation(float Alpha, bool bInstant) override;   // Spec.Parts 의 Motion.Evaluate 로 부품을 옮긴다
+       virtual float GetOpenAmount_Implementation() const override;
+   };
+   ```
+
+구현이 맞는지는 계약 검사가 본다: `LevelBuilder.Contract.<클래스>` 가 메모리의 C++ 구현 클래스와 그 계층의 BP, 계약을 직접 더한 BP 를
+자동으로 찾아 열기·닫기·범위 자르기·보간(10 s 안)·없는 부품 건너뛰기를 확인한다. `LevelBuilder.ContractBuilt.<BP>` 는 빌더가 만든
+BP(`/Game/Spaces/**/Blueprints/`)가 저장된 명세대로 열리고 닫히는지 본다(구현체가 없는 BP, 예: PLA 는 대상 아님으로 건너뜀).
+
+## 설정
+
+프로젝트 설정 > Plugins > Level Builder(`DefaultEditor.ini` `[/Script/LevelBuilderEditor.LevelBuilderSettings]`).
+
+| 키 | 기본값 | 뜻 |
+|---|---|---|
+| `DoorParentClass` | `Actor` | 문 BP 부모 |
+| `WindowParentClass` | `Actor` | 창 BP 부모 |
+| `OpeningComponentClass` | `LevelBuilderOpeningComponent` | 붙일 계약 구현 컴포넌트. 비우면 붙이지 않는다 |
+
+우선순위는 명세의 BP 설명(`ParentClass`·`ComponentClass`) → 이 설정이다.
+
+## 조립 명세(JSON)
+
+`FLevelBuilderManifest` 를 `FJsonObjectConverter` 로 읽는다(키는 필드 이름, 대소문자 무시). `SchemaVersion` 이 다르면 거부한다.
+아래 값은 형식을 보이는 예시다(dt-space 실제 명세는 `build/dt-space/results/level_manifest.json`).
+로드 전에 검증한다: `Root` 는 `/Game/` 아래 올바른 패키지 경로이고 `..` 가 없어야 하며, 이름 유일, 부품·배치가 가리키는 메시·BP 가
+있어야 하고, 부모 부품은 앞에 와야 한다.
+
+```json
+{
+ "SchemaVersion": 1,
+ "Root": "/Game/Spaces/DtSpace",
+ "AssetName": "DtSpace",
+ "Meshes": [
+  {"Name": "SM_DtSpace_Wall_W1", "File": "C:/…/fbx/SM_DtSpace_Wall_W1.fbx", "Asset": "", "Nanite": true,
+   "Collision": "complex", "Materials": {"Paint_Wall": "/Game/Spaces/Shared/Materials/MI_Space_Paint_Wall.MI_Space_Paint_Wall"}}
+ ],
+ "Blueprints": [
+  {"BlueprintName": "BP_DtSpace_Door_160x210_76e046", "Kind": "Door", "ParentClass": "", "ComponentClass": "",
+   "Spec": {"Version": 1, "Id": "BP_DtSpace_Door_160x210_76e046", "Kind": "Door",
+            "Parts": [{"ComponentName": "LeafL", "Role": "Leaf",
+                       "Motion": {"Type": "Rotate", "Axis": {"X": 0, "Y": 0, "Z": 1}, "OpenAngleDeg": -90}}]},
+   "Parts": [{"Name": "Frame", "Mesh": "SM_…_Frame", "Parent": "", "Location": {"X": 0, "Y": 0, "Z": 0},
+              "Rotation": {"Pitch": 0, "Yaw": 0, "Roll": 0}, "Movable": false},
+             {"Name": "LeafL_Glass", "Mesh": "SM_…_Glass", "Parent": "LeafL", "Movable": true}]}
+ ],
+ "BuildingLabel": "BPP_DtSpace_Building", "BuildingFolder": "Structure", "BuildingTags": ["Space:dt-space"],
+ "Packed": [{"Label": "Wall_W1", "Mesh": "SM_DtSpace_Wall_W1", "Location": {"X": -10, "Y": 10, "Z": 0},
+             "Rotation": {"Pitch": 0, "Yaw": 0, "Roll": 0}, "Folder": "Structure/Walls", "Tags": [], "Mobility": "Static"}],
+ "Loose": [{"Label": "RectLight_R01_01", "Light": "rect", "LightLumens": 3000, "LightWidthCm": 116, "LightHeightCm": 26,
+            "Location": {"X": 157.5, "Y": -846, "Z": 274.5}, "Rotation": {"Pitch": -90, "Yaw": 0, "Roll": 0},
+            "Mobility": "Movable", "Folder": "R01_MonitoringRoom/Lighting", "Tags": ["Space.Group:ceiling_devices"]}],
+ "Openings": [{"Id": "D1", "Label": "Door_D1", "BlueprintName": "BP_DtSpace_Door_160x210_76e046",
+               "Location": {"X": 65, "Y": -701.5, "Z": 0}, "Rotation": {"Pitch": 0, "Yaw": 0, "Roll": 0},
+               "Folder": "R02_TestLab/Doors/D1", "Tags": ["Space.Elem:D1"]}]
+}
+```
+
+- 메시는 FBX(`File`)를 자동 임포트하거나 이미 있는 에셋(`Asset`)을 쓴다. 임포트한 메시만 Nanite·충돌(`complex|box|none`)·
+  재질 칸을 바꾸고, 임포트가 함께 만든 재질·텍스처는 지운다. 증분 임포트는 없다(부르는 쪽이 `Root` 를 비운다).
+- `Packed` 는 원본 레벨 → PLA 로 묶고, ISM 인스턴스 총수가 `Packed` 수와 같아야 성공이다.
+- 문·창만 양산할 때는 `Root`·`Meshes`·`Blueprints` 만 있는 JSON 을 `UOpeningBlueprintBuilder` 에 준다.
+
+## 쓰는 법
+
+```python
+# 레벨 전체(출력: Root/Meshes, LevelInstances/LI_<Asset>_{Building,Space}, Blueprints/{BPP_<Asset>_Building, BP_*})
+b = unreal.new_object(unreal.LevelBuilder); b.load_manifest(path); r = b.build()   # r.success, r.counts, r.messages
+# 문·창 BP 만(같은 이름이 있으면 갱신, 한 번의 빌드 안에서 같은 이름에 다른 내용이면 오류)
+o = unreal.new_object(unreal.OpeningBlueprintBuilder); o.load_descs(path); o.build()
+```
+
+- 두 빌더는 상태를 가진 UObject(빌드 한 번에 객체 하나)이고 단계 함수는 `protected virtual` 이라 상속해 바꿀 수 있다.
+  나중의 에디터 화면(Editor Utility Widget)이 같은 객체를 만들어 부르면 된다.
+- BP 갱신 순서: 기존 SCS 노드 정리 → 부품 추가 → 컴파일 → 명세 전달(생성 클래스 CDO·네이티브 기본 컴포넌트·SCS 템플릿, 부모 CDO 에는
+  쓰지 않음) → 컴파일·저장. 구현체가 0개면 실패, 둘 이상이면 모두에게 넘기고 경고한다.
+- 출시 뒤 사용자 파일로 맵을 만드는 런타임 로딩은 아직 없다. 하게 되면 명세 구조체를 런타임 모듈로 옮기고 JSON 형식은 그대로 쓴다.
+
+## 테스트
+
+```bash
+UnrealEditor-Cmd Test/Test.uproject -ExecCmds="Automation RunTests LevelBuilder.; Quit" -unattended -nullrhi -ReportExportPath=<폴더>
+```
+
+- `LevelBuilder.Runtime.*`: 동작 계산, 구현체 찾기, 기본 컴포넌트(즉시·보간·없는 부품), 도우미가 계약으로만 부르는지(대역)
+- `LevelBuilder.Contract.*`·`LevelBuilder.ContractBuilt.*`: 위 계약 검사. `Discovery` 가 내장 컴포넌트·대역을 못 찾으면 실패
+- `LevelBuilder.Editor.*`: 명세 왕복·버전 거부·검증, BP 빌더(기본 부모·테스트 액터 부모·구현체 없음, 명세가 언로드·재로드 뒤에도
+  남는지), 작은 명세 레벨 빌드(PLA 인스턴스 수, 태그, 배치된 문 열기). 임시 경로 `/Game/__LevelBuilderTest` 를 시작·끝에 지운다

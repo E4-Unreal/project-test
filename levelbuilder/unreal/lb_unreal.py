@@ -2,7 +2,9 @@
 
 - 환경 변수(lb.py 가 넘김): SPACE_DIR(공간 폴더), SPACE_BUILD_DIR(build/<id>), SPACE_RUN_NONCE,
   SPACE_REBUILD_SHARED=1(공용 재질 다시 만들기), SPACE_KEEP_EDITOR=1(끝나도 에디터 유지)
-- 콘텐츠: /Game/Spaces/<AssetName>/{Meshes,Maps,LevelInstances}, 공용 재질 /Game/Spaces/Shared/Materials
+- 콘텐츠: /Game/Spaces/<AssetName>/{Meshes,Maps,LevelInstances,Blueprints}, 공용 재질 /Game/Spaces/Shared/Materials
+  - LevelInstances/LI_<Asset>_Building: 고정 메시 원본(PLA 원본), LI_<Asset>_Space: PLA·문창 BP·loose 액터(메인 맵이 놓음)
+  - 문·창은 BP 의 메시 컴포넌트다. 부품 라벨은 <Door|Window>_<ID>_<컴포넌트 이름>(space_parts)
 - 액터 태그: Space:<공간 id>, Space.Elem:<원본 ID>, Space.Kind:<종류>, Space.Group:<토글 그룹>(있을 때)
 - 도면 해석은 levelbuilder/lb_plan(블렌더와 공용) 한 곳
 """
@@ -75,8 +77,11 @@ class SpacePaths:
         self.root = f"{SPACES_ROOT}/{a}"
         self.mesh_dir = f"{self.root}/Meshes"
         self.map_path = f"{self.root}/Maps/L_{a}"
-        self.li_path = f"{self.root}/LevelInstances/LI_{a}_Building"
-        self.li_label = f"LI_{a}_Building"
+        self.building_path = f"{self.root}/LevelInstances/LI_{a}_Building"
+        self.li_path = f"{self.root}/LevelInstances/LI_{a}_Space"  # 메인 맵이 놓는 LI
+        self.li_label = f"LI_{a}_Space"
+        self.bp_dir = f"{self.root}/Blueprints"
+        self.packed_bp = f"{self.bp_dir}/BPP_{a}_Building"
 
     def tags(self, ident: str, kind: str, groups=()) -> list:
         return [
@@ -205,21 +210,113 @@ def open_level(path: str) -> None:
         raise RuntimeError(f"맵 열기 실패: {path}")
 
 
-def apply_pose(actor, pose, sign: float = 1.0) -> bool:
-    """열린 자세 증분 적용(sign=-1 이면 되돌림, 저장하지 않음). 적용 확인 결과"""
-    rot = actor.get_actor_rotation()
-    want = unreal.Rotator(
-        roll=rot.roll + sign * pose.roll,
-        pitch=rot.pitch,
-        yaw=rot.yaw + sign * pose.yaw,
+OPENING_KINDS = {"door": "Door", "window": "Window"}
+
+
+def actor_tag(actor, prefix: str) -> str | None:
+    """태그 prefix 뒤 값(없으면 None)"""
+    for t in actor.tags:
+        if str(t).startswith(prefix):
+            return str(t)[len(prefix) :]
+    return None
+
+
+def expected_space_actors(model) -> int:
+    """공간 LI 안 공간 태그 액터 수: PLA 1 + 문·창 BP + loose"""
+    return (
+        1 + len(model.units) + sum(1 for p in model.placements if p.bundle == "loose")
     )
-    actor.set_actor_rotation(want, False)
-    if any(pose.offset):
-        loc = actor.get_actor_location()
-        dx, dy, dz = (sign * v for v in pose.offset)
-        actor.set_actor_location(
-            unreal.Vector(loc.x + dx, loc.y + dy, loc.z + dz), False, False
+
+
+def opening_actors(space_id: str) -> dict:
+    """개구부 id → 문·창 BP 액터(Space.Kind:door|window 태그)"""
+    out = {}
+    for a in space_actors(space_id):
+        if actor_tag(a, KIND_TAG) in OPENING_KINDS:
+            out[actor_tag(a, ELEM_TAG)] = a
+    return out
+
+
+class PartView:
+    """부품 하나(loose 액터 또는 문·창 BP 의 메시 컴포넌트)를 같은 모양으로 본다"""
+
+    def __init__(self, label: str, actor, comp) -> None:
+        self.label, self.actor, self.comp = label, actor, comp
+
+    @property
+    def location(self):
+        if self.comp:
+            return self.comp.get_world_location()
+        return self.actor.get_actor_location()
+
+    @property
+    def rotation(self):
+        return (
+            self.comp.get_world_rotation()
+            if self.comp
+            else self.actor.get_actor_rotation()
         )
-    got = actor.get_actor_rotation()
-    yaw_ok = abs(((got.yaw - want.yaw) + 180) % 360 - 180) < 0.1
-    return yaw_ok and abs(got.roll - want.roll) < 0.1
+
+    @property
+    def mesh(self):
+        if self.comp is None or not isinstance(self.comp, unreal.StaticMeshComponent):
+            return None
+        return self.comp.static_mesh
+
+    @property
+    def mobility(self):
+        target = self.comp or self.actor.root_component
+        return target.mobility
+
+    def bounds(self) -> list:
+        """월드 축 정렬 경계 [x0,y0,z0,x1,y1,z1](cm). 메시 경계 상자 8 꼭짓점을 월드로 옮겨 구함"""
+        mesh = self.mesh
+        if mesh is None:
+            origin, extent = self.actor.get_actor_bounds(False)
+            return [
+                origin.x - extent.x,
+                origin.y - extent.y,
+                origin.z - extent.z,
+                origin.x + extent.x,
+                origin.y + extent.y,
+                origin.z + extent.z,
+            ]
+        box = mesh.get_bounding_box()
+        xf = self.comp.get_world_transform()
+        pts = []
+        for x in (box.min.x, box.max.x):
+            for y in (box.min.y, box.max.y):
+                for z in (box.min.z, box.max.z):
+                    w = xf.transform_location(unreal.Vector(x, y, z))
+                    pts.append((w.x, w.y, w.z))
+        return [min(q[i] for q in pts) for i in range(3)] + [
+            max(q[i] for q in pts) for i in range(3)
+        ]
+
+
+def space_parts(space_id: str) -> dict:
+    """라벨 → PartView. loose 액터(라벨 그대로)와 문·창 BP 의 메시 컴포넌트(<Door|Window>_<ID>_<컴포넌트>)"""
+    out = {}
+    for a in space_actors(space_id):
+        kind = actor_tag(a, KIND_TAG)
+        if kind in OPENING_KINDS:
+            prefix = f"{OPENING_KINDS[kind]}_{actor_tag(a, ELEM_TAG)}_"
+            for c in a.get_components_by_class(unreal.StaticMeshComponent):
+                out[prefix + c.get_name()] = PartView(prefix + c.get_name(), a, c)
+        elif isinstance(a, unreal.StaticMeshActor):
+            out[a.get_actor_label()] = PartView(
+                a.get_actor_label(), a, a.static_mesh_component
+            )
+        elif isinstance(a, unreal.RectLight):
+            out[a.get_actor_label()] = PartView(a.get_actor_label(), a, None)
+    return out
+
+
+def apply_pose(actor, opened: bool) -> bool:
+    """문·창 BP 를 계약으로 연다(1)·닫는다(0), 즉시. 게임 구현과 상관없이 같은 길이다(저장하지 않음).
+    적용 확인 결과(구현체가 없거나 열린 정도가 다르면 False)"""
+    lib = unreal.LevelBuilderRuntimeLibrary
+    want = 1.0 if opened else 0.0
+    if not lib.set_actor_open_amount(actor, want, True):
+        return False
+    return abs(lib.get_actor_open_amount(actor) - want) < 1e-3

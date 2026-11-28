@@ -11,11 +11,12 @@
 | `lb_plan/scene.py` | `scene.yaml` 읽기·검증, 빠진 값 기본값 |
 | `lb_plan/parts.py` | 상자 조립 형상(벽·문·창·LED·바닥·천장·기둥), 메시 이름, 유리 분리(Nanite) |
 | `lb_plan/groups.py` | 토글 그룹(천장·천장 장치)과 배치 종류 대응 |
-| `lb_plan/motion.py` | 문 `swing`·창 `operation` → 열린 자세 |
-| `lb_plan/model.py` | `build_model(space_dir) -> SpaceModel`(부품·배치·촬영 시점) |
+| `lb_plan/motion.py` | 문 `swing`·창 `operation`·`open_to` → 열린 자세, 언리얼 계약 동작으로 변환(`to_contract`) |
+| `lb_plan/model.py` | `build_model(space_dir) -> SpaceModel`(부품·배치·묶음 packed·unit·loose·문창 단위·촬영 시점) |
+| `lb_plan/manifest.py` | SpaceModel → LevelBuilder 조립 명세 JSON(키 순서·반올림 고정, 재질은 자리만) |
 | `lb_blender.py` | 블렌더(bpy): 부품 → `build/<id>/parts.blend` + `fbx/*.fbx` |
-| `unreal/lb_build.py` | 에디터 Python: FBX 임포트, 공용 재질, LI 레벨·메인 맵 |
-| `unreal/lb_check.py` | 배치 1:1, 메시 경계·Nanite·충돌, 유리 부착, `expect.yaml` 독립 기준, 열림 방향, 트레이스, LI 로드, 기본 맵 |
+| `unreal/lb_build.py` | 에디터 Python: 공용 재질, 조립 명세(재질 경로 채움) → `ULevelBuilder`(플러그인), 메인 맵 |
+| `unreal/lb_check.py` | 건물 원본·공간 레벨·메인 맵 3단계: 배치 1:1, PLA 인스턴스 수, 문창 BP·계약 구현체·부품, 메시 경계·Nanite·충돌, `expect.yaml` 독립 기준, 트레이스, 열림 방향(계약으로), LI 로드, 기본 맵 |
 | `unreal/lb_capture.py` | 촬영(확장성 단계별 실내, 위 시점 그룹 숨김·토글 검사, 열림 미리보기), 잔상 진단(`ghost`) |
 | `unreal/lb_toggle.py` | 열린 에디터에서 토글 그룹 켜기·끄기(저장 안 함) |
 | `unreal/shot_image.py` | 촬영 PNG 지표(띠 휘도, 두 장 평균 절대 차이), 토글 검사 쌍·기준 |
@@ -61,13 +62,16 @@ uvx --with pytest-xdist --with pyyaml==6.0.3 --with psutil --with numpy --with p
 | 위치 | 내용 | git |
 |---|---|---|
 | `build/<id>/` | `parts.blend`, `fbx/`, `results/*.json`, `shots/*.png`, `logs/` | 무시 |
-| `/Game/Spaces/<AssetName>/` | `Meshes/SM_<AssetName>_…`, `LevelInstances/LI_<AssetName>_Building`, `Maps/L_<AssetName>` | 일반 git |
+| `/Game/Spaces/<AssetName>/` | `Meshes/SM_<AssetName>_…`, `LevelInstances/LI_<AssetName>_{Building,Space}`, `Blueprints/{BPP_<AssetName>_Building,BP_<AssetName>_<Door\|Window>_<W>x<H>_<해시>}`, `Maps/L_<AssetName>` | 일반 git |
 | `/Game/Spaces/Shared/Materials/` | `M_Space_Master`, `MI_Space_<재질 칸>`, `M_Space_Glass` | 일반 git |
 
 - `level` 단계는 `/Game/Spaces/<AssetName>` 를 통째로 다시 만든다. 공용 재질은 에셋 단위로 없을 때만 만들고,
-  `--rebuild-shared` 를 줄 때만 지우고 다시 만든다. 예외로, 이미 있는 마스터에 Nanite 사용 플래그(`bUsedWithNanite`)가
-  디스크에 없으면 플래그만 켜고 저장한다(결과 `shared_materials.upgraded`). 에디터는 시작 맵을 읽을 때 플래그를 메모리에서만
-  켜고 경고를 내므로, 판단은 메모리 값이 아니라 디스크 `.uasset` 로 한다.
+  `--rebuild-shared` 를 줄 때만 지우고 다시 만든다. 예외로, 이미 있는 재질에 필요한 사용 플래그가 디스크에 없으면 플래그만
+  켜고 저장한다(결과 `shared_materials.upgraded`): 마스터는 Nanite(`bUsedWithNanite`)·인스턴스 메시
+  (`bUsedWithInstancedStaticMeshes`, PLA 가 ISM 으로 그림), 유리는 인스턴스 메시. 에디터는 시작 맵을 읽을 때 플래그를
+  메모리에서만 켜고 경고를 내므로, 판단은 메모리 값이 아니라 디스크 `.uasset` 로 한다(처음 한 번은 경고가 난 뒤 저장된다).
+- 조립 명세 `results/level_manifest.json` 은 `lb_build.py` 가 쓰고 `ULevelBuilder` 가 읽는다. 형식은
+  `Test/Plugins/LevelBuilder/README.md`.
 - `AssetName` 은 `scene.yaml` 의 `asset_name`, 없으면 공간 id 의 PascalCase(`lab-room` → `LabRoom`).
 - 액터 태그: `Space:<id>`, `Space.Elem:<원본 ID>`, `Space.Kind:<종류>`, 토글 그룹이 있으면 `Space.Group:<그룹>`.
 - 재현성: `.blend`·FBX 는 바이트가 아니라 형상이 같게 다시 나온다. `results/parts.json` 에 블렌더·PyYAML 버전,
@@ -75,11 +79,23 @@ uvx --with pytest-xdist --with pyyaml==6.0.3 --with psutil --with numpy --with p
 
 ## 레벨 구성
 
-- 메인 맵 `L_<AssetName>`: `Building/LI_<AssetName>_Building`(Level Instance 1개), `Environment/`(해·하늘·안개·후처리),
+- 메인 맵 `L_<AssetName>`: `Building/LI_<AssetName>_Space`(Level Instance 1개), `Environment/`(해·하늘·안개·후처리),
   `Gameplay/PlayerStart`.
-- LI 안 폴더: `Structure/{Floor,Walls,Ceiling,Columns}`, 방마다 `<방 폴더>/{Doors/<ID>, Windows/<ID>, Lighting}`.
-- 문은 문틀 + 문짝 L·R(피벗=경첩 축), 창은 틀(고정 유리 포함) + 여닫는 칸마다 창짝. 문짝·창짝은 Movable, 상자 충돌.
-- 유리는 `<부품>_Glass` 메시(Nanite 아님)로 떼어 같은 피벗으로 본체 액터에 붙인다. 본체는 Nanite 를 켠다.
+- 배치는 셋으로 묶는다(`lb_plan/model.py` `Placement.bundle`).
+  - packed: 그룹이 없는 고정 메시(벽·바닥·기둥, 열리는 칸이 없는 창 N5). `LI_<AssetName>_Building` 원본 레벨에 놓고
+    Packed Level Actor `BPP_<AssetName>_Building` 으로 묶는다(메시·재질마다 ISM 하나).
+  - unit: 열리는 칸이 있는 개구부 전체(틀·문짝·창짝·유리). 문·창 BP 하나가 된다. 같은 내용(부품 메시·상대 변환·동작·클래스)이면
+    BP 를 공유한다(dt-space 문 3개 → `BP_DtSpace_Door_160x210_<해시>` 1개).
+  - loose: 조명과 토글 그룹(천장, 천장 장치). PLA 는 조명을 담지 못하고 액터 태그도 잃는데, 천장 숨김이 태그로 찾으므로 따로 둔다.
+- `LI_<AssetName>_Space`: `Structure/BPP_<AssetName>_Building`(PLA), 문·창 BP 인스턴스(`Door_<ID>`·`Window_<ID>`,
+  폴더 `<방 폴더>/{Doors,Windows}/<ID>`), loose 액터(`Structure/Ceiling`, 방마다 `<방 폴더>/Lighting`).
+- 문은 문틀 + 문짝 L·R(피벗=경첩 축), 창은 틀(고정 유리 포함) + 여닫는 칸마다 창짝. BP 의 메시 컴포넌트 이름은 원래 배치 라벨의
+  끝(`LeafL`·`Sash_10`·`Frame_Glass`)이고, 검사·촬영은 `<Door|Window>_<ID>_<컴포넌트>` 를 라벨로 쓴다. 문짝·창짝과 그 유리는
+  Movable, 상자 충돌. 문·창은 계약(`ILevelBuilderOpening`)으로 연다: 기본 구현은 BP 에 붙은 `ULevelBuilderOpeningComponent`.
+- 열림 동작·BP 클래스 설정: `floorplan.yaml` 개구부 `open_angle`·`open_to`(창)·`open_distance`·`parent`·`component`,
+  `scene.yaml` `opening_defaults`·`level_builder`(규칙은 `spaces/README.md`).
+- 유리는 `<부품>_Glass` 메시(Nanite 아님)로 떼어 같은 피벗으로 본체에 붙인다(BP 는 본체 컴포넌트 아래, PLA 안은 같은 자리).
+  본체는 Nanite 를 켠다.
   상자 몇 개짜리 메시라 Nanite 의 성능 이득은 작을 것으로 보며, GPU 시간은 재지 않았다.
 - 천장은 슬래브 외곽과 같은 판 하나(`Ceiling_<슬래브 id>`)로, 벽·기둥 윗면까지 덮는다(방 구분은 벽). 방마다 천장고가
   다르면 오류다. 실측 천장고(아래면)에서 위로 0.2 m(천장 속 공간 포함, 가정) 닫힌 상자다. 석고보드 한 장 두께(9.5 mm)는 Lumen
@@ -122,8 +138,8 @@ uvx --with pytest-xdist --with pyyaml==6.0.3 --with psutil --with numpy --with p
 - **직사각형 방만** 지원한다(축 정렬 4꼭짓점). 그 밖의 윤곽은 오류로 막는다.
 - **쌍여닫이만** 지원한다(`swing: double-left|double-right`). 외여닫이는 문짝 2장 구조와 맞지 않아 오류다.
 - **두 방 사이 벽**의 개구부는 `scene.yaml` `opening_rooms` 가 없으면 오류다.
-- **Packed Level Actor** 는 만들지 않는다. 메시를 묶는 함수(`FPackedLevelActorUtils`)가 에디터 Python 에 노출되지 않는다.
-  필요하면 에디터 UI 의 Packed Level Actor 생성 메뉴로 만든다(이 흐름에서 확인하지 않음).
+- **LevelBuilder 플러그인이 필요하다**: `level` 단계는 플러그인 C++(`ULevelBuilder`)로 메시 임포트·PLA·문창 BP 를 만든다.
+  에디터 타깃(`TestEditor`)을 빌드하지 않았거나 플러그인이 꺼져 있으면 `unreal.LevelBuilder 없음` 오류로 멈춘다.
 - **무인 실행 확장성 Low**: `-unattended` 는 확장성이 Low 로 잡혀 Lumen GI 가 꺼진다(천장이 간접광 없이 검게 나옴).
   촬영은 `--scalability` 단계(기본 3)로 바꿔 찍고 끝나면 `sg.*` 값을 시작 전 값으로 되돌린다. 천장 밝기 기준(띠 평균
   휘도 60/255)은 기본 단계에만 적용한다.
