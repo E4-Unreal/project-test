@@ -3,7 +3,7 @@
 #include "CoreMinimal.h"
 
 /**
- * 테스트 실행기의 순수 로직(자동화 테스트 대상): 마커 구간, CSV 집계, 화소 판정, 명령행 값 검증.
+ * 테스트 실행기의 순수 로직(자동화 테스트 대상): 마커 구간, CSV 집계, 화소 판정, 자세 판정, 명령행 값 검증.
  * 프로세스·에셋에 기대지 않는다.
  */
 namespace LevelBuilderTestLogic
@@ -80,6 +80,53 @@ namespace LevelBuilderTestLogic
 	 * 미닫이 동시 열기는 끝까지 열면 두 짝이 자리를 바꿔 열림이 닫힘과 비슷하므로 여는 중(가운데에서 겹친 순간)도 본다
 	 */
 	double MovementDiff(double ClosedVsOpening, double ClosedVsOpen);
+
+	/** 구동 액터 자세 사건 한 줄(로그 표지 LEVELBUILDER_DRIVER_POSE) */
+	struct FPoseEvent
+	{
+		FString Event;
+		int32 Cycle = 0;
+		FString Part;
+		double DLocCm = 0.0;
+		double DRotDeg = 0.0;
+	};
+
+	/** 자세 판정 허용치: 복귀·안 움직인 부품은 ≤ Tol, 사례 부품의 열림은 ≥ OpenMin(cm 또는 도 하나) */
+	struct FPoseTolerance
+	{
+		int32 Cycles = 1;
+		double TolCm = 0.1;
+		double TolDeg = 0.1;
+		double OpenMinCm = 1.0;
+		double OpenMinDeg = 1.0;
+	};
+
+	/** 부품별 최대 차이(주기 전체) */
+	struct FPartPoseMax
+	{
+		double OpenCm = 0.0;
+		double OpenDeg = 0.0;
+		double ReturnCm = 0.0;
+		double ReturnDeg = 0.0;
+	};
+
+	struct FPoseJudgement
+	{
+		bool bOk = false;
+		TArray<FString> Reasons;
+		TMap<FString, FPartPoseMax> Parts;
+		int32 Cycles = 0;
+	};
+
+	/** 로그 텍스트 → 그 태그의 자세 사건(시각 순). 키가 빠졌거나 숫자가 아닌 줄은 건너뛴다 */
+	TArray<FPoseEvent> ParseDriverPoseLines(const FString& LogText, const FString& Tag);
+
+	/**
+	 * 자세 판정: 주기마다 open·return 사건에 움직이는 부품 전체(MovingParts)가 빠짐없이 있어야 하고, return 은 모든 부품이
+	 * ≤ Tol, open 은 사례 부품(CaseParts)이 ≥ OpenMin(cm 또는 도), 나머지 부품이 ≤ Tol. missing·사건 없음·주기 부족은 실패
+	 */
+	FPoseJudgement JudgePoses(const TArray<FPoseEvent>& Events, const TArray<FString>& MovingParts, const TArray<FString>& CaseParts,
+		const FPoseTolerance& Tol);
 
 	/** PNG 파일 읽기(BGRA8 → FColor) */
 	bool LoadPng(const FString& Path, TArray<FColor>& Out, int32& OutWidth, int32& OutHeight);

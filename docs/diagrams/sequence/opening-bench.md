@@ -20,6 +20,7 @@ sequenceDiagram
   loop 매 틱
     D->>D: 대상 없으면 TargetTag 로 다시 찾기(3 s 넘으면 NO_TARGET 표지)
     S->>D: OpenAmount 키 값(0→1→0, 한 주기)
+    D->>D: 값 0 첫 틱 부품 기준 자세, 1·0 에 닿은 첫 틱 open·return 자세 사건(LEVELBUILDER_DRIVER_POSE)
     alt TargetPart 비어 있음(All)
       D->>L: 값이 바뀌었으면 SetActorOpenAmount(문, 값, 즉시)
       L->>O: Execute_SetOpenAmount
@@ -28,8 +29,8 @@ sequenceDiagram
       L->>O: Execute_SetPartOpenAmount
     end
   end
-  G-->>R: bench: CSV(push 화면) / record: 카메라마다 MP4·PNG
-  R->>R: 구간 FPS 집계·면마다 판정·JSON
+  G-->>R: bench: CSV(push 화면) / record: 카메라마다 MP4·PNG, 로그(자세 사건)
+  R->>R: 구간 FPS 집계 / 면마다 움직임·전체 보임, 자세로 복귀·사례 부품만 열림·JSON
   R-->>P: levelbuilder_record.json(카메라별 영상)
   P->>P: 좌우 합성(왼쪽 push, 오른쪽 pull, 증분)
 ```

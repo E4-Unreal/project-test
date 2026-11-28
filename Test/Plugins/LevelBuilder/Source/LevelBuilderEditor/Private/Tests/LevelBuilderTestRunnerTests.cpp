@@ -1,5 +1,6 @@
 // 테스트 실행기 순수 로직 테스트(LevelBuilder.Editor.TestRunner.*). 실제 프로세스 실행은 검증 단계의 실측으로 확인한다.
-// 기대값은 계획의 구간 정의([마커 i, 마커 i+1)), 색 점 식, 판정 기준(움직임 > 10, 복귀 ≤ 2)과 손으로 만든 견본의 리터럴이다.
+// 기대값은 계획의 구간 정의([마커 i, 마커 i+1)), 색 점 식, 판정 기준(움직임 > 10, 자세 복귀 ≤ 0.1 cm·0.1°, 열림 ≥ 1 cm 또는 1°)과
+// 손으로 만든 견본의 리터럴이다.
 
 #include "HAL/FileManager.h"
 #include "LevelBuilderTestLogic.h"
@@ -103,6 +104,103 @@ bool FLevelBuilderRunnerJudgeTest::RunTest(const FString& Parameters)
 	Dots[3] = FColor(200, 150, 100); // 주황: 해당 없음
 	TestEqual(TEXT("two color dots"), CountColorDots(Dots), 2);
 	TestEqual(TEXT("grey has none"), CountColorDots(Closed), 0);
+	return true;
+}
+
+namespace LevelBuilderRunnerTests
+{
+	FString PoseLine(const TCHAR* Event, int32 Cycle, const TCHAR* Tag, const TCHAR* Part, double Cm, double Deg)
+	{
+		return FString::Printf(TEXT("[2026.11.29-07.00.00:000][120]LogLevelBuilder: Display: LEVELBUILDER_DRIVER_POSE event=%s cycle=%d tag=%s part=%s dloc_cm=%.4f drot_deg=%.4f"),
+			Event, Cycle, Tag, Part, Cm, Deg);
+	}
+
+	FString JoinLines(std::initializer_list<FString> Lines)
+	{
+		return FString::Join(TArray<FString>(Lines), TEXT("\n"));
+	}
+
+	bool HasReason(const FPoseJudgement& J, const TCHAR* Text)
+	{
+		return J.Reasons.ContainsByPredicate([&](const FString& R) { return R.Contains(Text); });
+	}
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FLevelBuilderRunnerPoseTest, "LevelBuilder.Editor.TestRunner.Pose", LevelBuilderRunnerTests::Flags)
+
+bool FLevelBuilderRunnerPoseTest::RunTest(const FString& Parameters)
+{
+	using namespace LevelBuilderRunnerTests;
+	// 계획 기준: 복귀 ≤ 0.1 cm·0.1°, 사례 부품 열림 ≥ 1 cm 또는 ≥ 1°, 나머지 부품 ≤ 0.1, 주기 1
+	const FPoseTolerance Tol;
+	const TCHAR* D1 = TEXT("Space.Elem:D1");
+	const TArray<FString> Both = {TEXT("Left"), TEXT("Right")};
+	const TArray<FString> LeftOnly = {TEXT("Left")};
+	const FString Normal = JoinLines({
+		TEXT("[2026.11.29-07.00.00:000][  0]LogInit: Display: unrelated"),
+		PoseLine(TEXT("open"), 1, D1, TEXT("Left"), 0.0, 90.0),
+		PoseLine(TEXT("open"), 1, D1, TEXT("Right"), 0.0, 0.0),
+		PoseLine(TEXT("open"), 1, TEXT("Space.Elem:D2"), TEXT("Left"), 0.0, 45.0), // 다른 태그
+		TEXT("LogLevelBuilder: Display: LEVELBUILDER_DRIVER_POSE event=return cycle=x tag=Space.Elem:D1 part=Left dloc_cm=0 drot_deg=0"),
+		TEXT("LogLevelBuilder: Display: LEVELBUILDER_DRIVER_POSE event=return cycle=1 tag=Space.Elem:D1 part=Left"),
+		PoseLine(TEXT("return"), 1, D1, TEXT("Left"), 0.02, 0.03),
+		PoseLine(TEXT("return"), 1, D1, TEXT("Right"), 0.0, 0.0)});
+	const TArray<FPoseEvent> Events = ParseDriverPoseLines(Normal, D1);
+	TestEqual(TEXT("other tag and broken lines skipped"), Events.Num(), 4);
+	if (Events.Num() == 4)
+	{
+		TestEqual(TEXT("first event"), Events[0].Event, FString(TEXT("open")));
+		TestEqual(TEXT("first part"), Events[0].Part, FString(TEXT("Left")));
+		TestEqual(TEXT("first deg"), Events[0].DRotDeg, 90.0);
+		TestEqual(TEXT("cycle"), Events[3].Cycle, 1);
+	}
+	const FPoseJudgement Ok = JudgePoses(Events, Both, LeftOnly, Tol);
+	TestTrue(TEXT("normal: ok"), Ok.bOk);
+	TestEqual(TEXT("normal: one cycle"), Ok.Cycles, 1);
+	TestEqual(TEXT("normal: Left open max 90"), Ok.Parts.FindRef(TEXT("Left")).OpenDeg, 90.0);
+	TestEqual(TEXT("normal: Left return max 0.02 cm"), Ok.Parts.FindRef(TEXT("Left")).ReturnCm, 0.02);
+
+	// 복귀 0.5 cm 어긋남
+	const FPoseJudgement Off = JudgePoses(ParseDriverPoseLines(JoinLines({
+		PoseLine(TEXT("open"), 1, D1, TEXT("Left"), 0.0, 90.0), PoseLine(TEXT("open"), 1, D1, TEXT("Right"), 0.0, 0.0),
+		PoseLine(TEXT("return"), 1, D1, TEXT("Left"), 0.5, 0.0), PoseLine(TEXT("return"), 1, D1, TEXT("Right"), 0.0, 0.0)}), D1),
+		Both, LeftOnly, Tol);
+	TestFalse(TEXT("return off 0.5 cm: fail"), Off.bOk);
+	TestTrue(TEXT("return off reason"), HasReason(Off, TEXT("Left did not return")));
+
+	// 사례가 아닌 부품이 움직임
+	const FPoseJudgement Other = JudgePoses(ParseDriverPoseLines(JoinLines({
+		PoseLine(TEXT("open"), 1, D1, TEXT("Left"), 0.0, 90.0), PoseLine(TEXT("open"), 1, D1, TEXT("Right"), 0.0, 45.0),
+		PoseLine(TEXT("return"), 1, D1, TEXT("Left"), 0.0, 0.0), PoseLine(TEXT("return"), 1, D1, TEXT("Right"), 0.0, 0.0)}), D1),
+		Both, LeftOnly, Tol);
+	TestFalse(TEXT("other part moved: fail"), Other.bOk);
+	TestTrue(TEXT("other part reason"), HasReason(Other, TEXT("Right moved while not opened")));
+
+	// 사례 부품이 안 열림
+	const FPoseJudgement Stuck = JudgePoses(ParseDriverPoseLines(JoinLines({
+		PoseLine(TEXT("open"), 1, D1, TEXT("Left"), 0.5, 0.5), PoseLine(TEXT("open"), 1, D1, TEXT("Right"), 0.0, 0.0),
+		PoseLine(TEXT("return"), 1, D1, TEXT("Left"), 0.0, 0.0), PoseLine(TEXT("return"), 1, D1, TEXT("Right"), 0.0, 0.0)}), D1),
+		Both, LeftOnly, Tol);
+	TestTrue(TEXT("case part stuck reason"), !Stuck.bOk && HasReason(Stuck, TEXT("Left did not open")));
+
+	// 주기 빠짐(2 주기 기대)
+	FPoseTolerance Two;
+	Two.Cycles = 2;
+	const FPoseJudgement Short = JudgePoses(Events, Both, LeftOnly, Two);
+	TestTrue(TEXT("missing cycle reason"), !Short.bOk && HasReason(Short, TEXT("cycles 1 < 2")));
+
+	// 부품 하나 사건 누락
+	const FPoseJudgement Gap = JudgePoses(ParseDriverPoseLines(JoinLines({
+		PoseLine(TEXT("open"), 1, D1, TEXT("Left"), 0.0, 90.0), PoseLine(TEXT("open"), 1, D1, TEXT("Right"), 0.0, 0.0),
+		PoseLine(TEXT("return"), 1, D1, TEXT("Left"), 0.0, 0.0)}), D1),
+		Both, LeftOnly, Tol);
+	TestTrue(TEXT("missing return event reason"), !Gap.bOk && HasReason(Gap, TEXT("no return event for Right")));
+
+	// 부품 컴포넌트 없음·사건 없음
+	const FPoseJudgement Missing = JudgePoses(ParseDriverPoseLines(PoseLine(TEXT("missing"), 1, D1, TEXT("Right"), 0.0, 0.0), D1), Both, LeftOnly, Tol);
+	TestTrue(TEXT("missing component reason"), !Missing.bOk && HasReason(Missing, TEXT("part Right component missing")));
+	const FPoseJudgement None = JudgePoses({}, Both, LeftOnly, Tol);
+	TestTrue(TEXT("no events reason"), !None.bOk && HasReason(None, TEXT("no pose events")));
 	return true;
 }
 

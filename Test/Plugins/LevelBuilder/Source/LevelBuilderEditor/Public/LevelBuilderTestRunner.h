@@ -52,7 +52,8 @@ struct LEVELBUILDEREDITOR_API FLevelBuilderTestOptions
  * - bench: 시퀀스마다 AutomatedPerfTesting(-gauntlet=AutomatedSequencePerfTest)을 띄우고 CSV 를 마커 구간별 FPS·GPU 시간으로 낸다.
  *   맵·시퀀스는 -ini: 명령행 덮어쓰기로 주므로 DefaultEngine.ini 를 바꾸지 않는다
  * - record: Movie Render Queue 명령행 렌더(기본 실행기, 30 fps, PNG + MP4, 모든 카메라 렌더)로 카메라마다 영상·대표 프레임을
- *   만들고 판정한다(여닫이: push·pull 두 카메라가 같은 순간을 찍고 면마다 움직임·제자리 복귀·전체 보임, 공통: 색 점 0).
+ *   만들고 판정한다(여닫이: push·pull 두 카메라가 같은 순간을 찍고 면마다 움직임·전체 보임, 녹화 로그의 구동 액터 자세 사건으로
+ *   제자리 복귀·사례 부품만 열림, 대상 찾음. 공통: 색 점 0).
  *   PNG 는 대표 프레임만 남긴다. 여닫이 카메라 영상은 videos/cameras/<영상>_<카메라>.mp4(좌우 합성은 파이썬 lb.py record)
  * - 실행 중 Saved/Config/<플랫폼>/GameUserSettings.ini 를 고정 위치(Saved/LevelBuilder/)에 백업했다가 되돌린다.
  *   시작 때 남은 백업이 있으면 먼저 복원한다(강제 종료 대비)

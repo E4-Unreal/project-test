@@ -149,6 +149,15 @@ def test_bench_plan_has_openings(dt, bench_plan):
     assert "cut_s" not in d1  # 카메라 컷은 push 하나(시퀀스 만들기)
     assert d1["total_s"] == 10.0
     assert d1["frames_s"]["closed_end"] == 9.5
+    # 판정 기준: 움직임 > 10/255(화면), 자세 복귀 ≤ 0.1 cm·0.1°, 사례 부품 열림 ≥ 1 cm 또는 ≥ 1°, 한 주기
+    assert d1["moved_min"] == 10.0
+    assert "return_max" not in d1  # 화소 복귀는 합격 판정에서 뺌(참고값)
+    assert (d1["pose_cycles"], d1["pose_tol_cm"], d1["pose_tol_deg"]) == (1, 0.1, 0.1)
+    assert (d1["pose_open_min_cm"], d1["pose_open_min_deg"]) == (1.0, 1.0)
+    assert d1["cases"]["All"]["parts"] == [
+        "Left",
+        "Right",
+    ]  # 실행기가 움직이는 부품 전체로 읽음
     assert all(r["markers"][0] == ["warmup", 0.0] for r in plan["rooms"].values())
 
 

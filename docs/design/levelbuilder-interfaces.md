@@ -40,6 +40,10 @@
 | FMarker | 구조체 | LevelBuilderEditor | 실행기 순수 로직(내부용, Private): 시퀀스 구간 마커 | - | T8 | - |
 | FSegment | 구조체 | LevelBuilderEditor | 실행기 순수 로직(내부용, Private): 마커 구간 [i, i+1) | - | T8 | - |
 | FSegmentStats | 구조체 | LevelBuilderEditor | 실행기 순수 로직(내부용, Private): 구간별 FPS·GPU 시간 | - | T8 | - |
+| FPoseEvent | 구조체 | LevelBuilderEditor | 실행기 순수 로직(내부용, Private): 녹화 로그에서 읽은 구동 액터 자세 사건 한 줄 | - | T11 | - |
+| FPoseTolerance | 구조체 | LevelBuilderEditor | 실행기 순수 로직(내부용, Private): 자세 판정 허용치(주기 수, 복귀 cm·도, 열림 최소 cm·도). 계획 JSON 값 | - | T11 | - |
+| FPartPoseMax | 구조체 | LevelBuilderEditor | 실행기 순수 로직(내부용, Private): 부품별 열림·복귀 최대 차이(결과 JSON) | - | T11 | - |
+| FPoseJudgement | 구조체 | LevelBuilderEditor | 실행기 순수 로직(내부용, Private): 자세 판정 결과(통과·이유·부품별 최대·주기 수) | - | T11 | - |
 
 ## 대안 비교
 
@@ -64,3 +68,5 @@
   구동 액터 TargetPart. 새 타입은 없다(기존 행 그대로).
 - 2026-11-29 T10: 구동 액터 자세 사건(FLevelBuilderDriverPoseEvent, 로그 표지 LEVELBUILDER_DRIVER_POSE, GetPoseEvents).
   제자리 복귀를 화소가 아니라 부품 자세로 판정하려고(PC·품질 설정과 무관) 구동 액터가 0·1 에 닿은 틱의 상대 변환을 기준과 비교한다.
+- 2026-11-29 T11: 실행기 자세 판정(ParseDriverPoseLines·JudgePoses, FPoseEvent·FPoseTolerance·FPartPoseMax·FPoseJudgement).
+  녹화 로그의 구동 액터 자세 사건으로 제자리 복귀·사례 부품만 열림을 판정하고, 화소 복귀는 참고값으로만 남긴다.

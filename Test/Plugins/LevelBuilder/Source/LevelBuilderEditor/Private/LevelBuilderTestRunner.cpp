@@ -33,7 +33,16 @@ namespace
 	const TCHAR* InProcessExecutor = TEXT("/Script/MovieRenderPipelineCore.MoviePipelineInProcessExecutor");
 	const TCHAR* Warmup = TEXT("warmup");
 	constexpr double DefaultMovedMin = 10.0;
-	constexpr double DefaultReturnMax = 2.0;
+
+	TArray<FString> StringArray(const TSharedPtr<FJsonObject>& Obj, const TCHAR* Field)
+	{
+		TArray<FString> Out;
+		if (Obj.IsValid())
+		{
+			Obj->TryGetStringArrayField(Field, Out);
+		}
+		return Out;
+	}
 
 	FString ObjectPath(const FString& Path)
 	{
@@ -491,6 +500,12 @@ TSharedPtr<FJsonObject> ULevelBuilderTestRunner::RecordOne(const FLevelBuilderTe
 	Row->SetObjectField(TEXT("frames"), Kept);
 	Row->SetNumberField(TEXT("color_dots"), Dots);
 	bOutJudgeOk &= Dots == 0;
+	// 구동 액터가 대상을 못 찾으면 화면이 움직여 보여도 계약 경로를 거치지 않았다
+	FString LogText;
+	FFileHelper::LoadFileToString(LogText, *Log);
+	const bool bNoTarget = LogText.Contains(ALevelBuilderOpeningDriver::NoTargetMarker);
+	Row->SetBoolField(TEXT("no_target"), bNoTarget);
+	bOutJudgeOk &= !bNoTarget;
 
 	if (bOpening)
 	{
@@ -502,7 +517,56 @@ TSharedPtr<FJsonObject> ULevelBuilderTestRunner::RecordOne(const FLevelBuilderTe
 		const TSharedPtr<FJsonObject>* PlanFaces = nullptr;
 		const bool bHasPlan = Seq.Plan.IsValid() && Seq.Plan->TryGetObjectField(TEXT("faces"), PlanFaces);
 		const double MovedMin = bHasPlan ? Seq.Plan->GetNumberField(TEXT("moved_min")) : DefaultMovedMin;
-		const double ReturnMax = bHasPlan ? Seq.Plan->GetNumberField(TEXT("return_max")) : DefaultReturnMax;
+
+		// 제자리 복귀·사례 부품만 열림: 구동 액터 자세 사건(녹화 로그). 화소 복귀는 PC 마다 갈려 참고값으로만 남긴다
+		TSharedPtr<FJsonObject> Pose = MakeShared<FJsonObject>();
+		bool bPoseOk = false;
+		if (!bHasPlan || !Seq.CasePlan.IsValid())
+		{
+			Pose->SetArrayField(TEXT("reasons"), {MakeShared<FJsonValueString>(TEXT("no plan: pose unknown"))});
+		}
+		else
+		{
+			FPoseTolerance Tol;
+			Seq.Plan->TryGetNumberField(TEXT("pose_cycles"), Tol.Cycles);
+			Seq.Plan->TryGetNumberField(TEXT("pose_tol_cm"), Tol.TolCm);
+			Seq.Plan->TryGetNumberField(TEXT("pose_tol_deg"), Tol.TolDeg);
+			Seq.Plan->TryGetNumberField(TEXT("pose_open_min_cm"), Tol.OpenMinCm);
+			Seq.Plan->TryGetNumberField(TEXT("pose_open_min_deg"), Tol.OpenMinDeg);
+			// 움직이는 부품 전체 = 계획 cases.All.parts(움직이는 부품이 하나뿐이어도 All 이 있다)
+			const TSharedPtr<FJsonObject>* Cases = nullptr;
+			const TSharedPtr<FJsonObject>* All = nullptr;
+			const TArray<FString> Moving = Seq.Plan->TryGetObjectField(TEXT("cases"), Cases) && (*Cases)->TryGetObjectField(TEXT("All"), All)
+				? StringArray(*All, TEXT("parts")) : TArray<FString>();
+			const FPoseJudgement J = JudgePoses(ParseDriverPoseLines(LogText, Seq.Plan->GetStringField(TEXT("target_tag"))), Moving,
+				StringArray(Seq.CasePlan, TEXT("parts")), Tol);
+			bPoseOk = J.bOk && !Moving.IsEmpty();
+			TArray<TSharedPtr<FJsonValue>> Reasons;
+			for (const FString& R : J.Reasons)
+			{
+				Reasons.Add(MakeShared<FJsonValueString>(R));
+			}
+			if (Moving.IsEmpty())
+			{
+				Reasons.Add(MakeShared<FJsonValueString>(TEXT("plan has no cases.All.parts")));
+			}
+			Pose->SetArrayField(TEXT("reasons"), Reasons);
+			Pose->SetNumberField(TEXT("cycles"), J.Cycles);
+			TSharedPtr<FJsonObject> Parts = MakeShared<FJsonObject>();
+			for (const auto& Part : J.Parts)
+			{
+				TSharedPtr<FJsonObject> M = MakeShared<FJsonObject>();
+				M->SetNumberField(TEXT("open_cm"), FMath::RoundToDouble(Part.Value.OpenCm * 1000.0) / 1000.0);
+				M->SetNumberField(TEXT("open_deg"), FMath::RoundToDouble(Part.Value.OpenDeg * 1000.0) / 1000.0);
+				M->SetNumberField(TEXT("return_cm"), FMath::RoundToDouble(Part.Value.ReturnCm * 1000.0) / 1000.0);
+				M->SetNumberField(TEXT("return_deg"), FMath::RoundToDouble(Part.Value.ReturnDeg * 1000.0) / 1000.0);
+				Parts->SetObjectField(Part.Key, M);
+			}
+			Pose->SetObjectField(TEXT("parts"), Parts);
+		}
+		Pose->SetBoolField(TEXT("ok"), bPoseOk);
+		Row->SetObjectField(TEXT("pose"), Pose);
+		bOutJudgeOk &= bPoseOk;
 		for (const FString& Face : OpeningCameras())
 		{
 			FVector4 Uv(0, 0, 1, 1);
@@ -537,14 +601,13 @@ TSharedPtr<FJsonObject> ULevelBuilderTestRunner::RecordOne(const FLevelBuilderTe
 			O->SetNumberField(TEXT("moved_diff_opening"), FMath::RoundToDouble(MovedOpening * 100.0) / 100.0);
 			O->SetNumberField(TEXT("moved_diff_open"), FMath::RoundToDouble(MovedOpen * 100.0) / 100.0);
 			O->SetBoolField(TEXT("moved"), Moved > MovedMin);
-			O->SetNumberField(TEXT("return_diff"), FMath::RoundToDouble(Back * 100.0) / 100.0);
-			O->SetBoolField(TEXT("returned"), Back >= 0.0 && Back <= ReturnMax);
+			O->SetNumberField(TEXT("returned_pixels"), FMath::RoundToDouble(Back * 100.0) / 100.0); // 참고값(합격 판정 아님)
 			O->SetBoolField(TEXT("full_view"), bFull);
 			O->SetStringField(TEXT("reason"), Why);
 			O->SetArrayField(TEXT("screen_box"), NumberArray({Uv.X, Uv.Y, Uv.Z, Uv.W}));
 			O->SetArrayField(TEXT("judge_box"), NumberArray({JudgeUv.X, JudgeUv.Y, JudgeUv.Z, JudgeUv.W}));
 			Faces->SetObjectField(Face, O);
-			bOutJudgeOk &= Moved > MovedMin && Back >= 0.0 && Back <= ReturnMax && bFull;
+			bOutJudgeOk &= Moved > MovedMin && bFull;
 		}
 		Row->SetObjectField(TEXT("faces"), Faces);
 	}

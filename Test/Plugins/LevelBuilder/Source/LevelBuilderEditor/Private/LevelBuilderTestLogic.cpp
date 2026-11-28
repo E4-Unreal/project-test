@@ -254,6 +254,104 @@ namespace LevelBuilderTestLogic
 		return (At == INDEX_NONE ? SequenceName : SequenceName.Mid(At + 7)) + TEXT("_turn");
 	}
 
+	TArray<FPoseEvent> ParseDriverPoseLines(const FString& LogText, const FString& Tag)
+	{
+		static const FString Marker = TEXT("LEVELBUILDER_DRIVER_POSE ");
+		TArray<FString> Lines;
+		LogText.ParseIntoArrayLines(Lines);
+		TArray<FPoseEvent> Out;
+		for (const FString& Line : Lines)
+		{
+			const int32 At = Line.Find(Marker, ESearchCase::CaseSensitive);
+			if (At == INDEX_NONE)
+			{
+				continue;
+			}
+			TArray<FString> Tokens;
+			Line.Mid(At + Marker.Len()).ParseIntoArrayWS(Tokens);
+			TMap<FString, FString> Kv;
+			for (const FString& T : Tokens)
+			{
+				FString K, V;
+				if (T.Split(TEXT("="), &K, &V))
+				{
+					Kv.Add(K, V);
+				}
+			}
+			const FString* Event = Kv.Find(TEXT("event"));
+			const FString* Cycle = Kv.Find(TEXT("cycle"));
+			const FString* LineTag = Kv.Find(TEXT("tag"));
+			const FString* Part = Kv.Find(TEXT("part"));
+			const FString* Loc = Kv.Find(TEXT("dloc_cm"));
+			const FString* Rot = Kv.Find(TEXT("drot_deg"));
+			if (!Event || !Cycle || !LineTag || !Part || !Loc || !Rot || *LineTag != Tag || !Cycle->IsNumeric() || !Loc->IsNumeric()
+				|| !Rot->IsNumeric())
+			{
+				continue;
+			}
+			Out.Add({*Event, FCString::Atoi(**Cycle), *Part, FCString::Atod(**Loc), FCString::Atod(**Rot)});
+		}
+		return Out;
+	}
+
+	FPoseJudgement JudgePoses(const TArray<FPoseEvent>& Events, const TArray<FString>& MovingParts, const TArray<FString>& CaseParts,
+		const FPoseTolerance& Tol)
+	{
+		FPoseJudgement J;
+		for (const FString& P : MovingParts)
+		{
+			J.Parts.Add(P);
+		}
+		if (Events.IsEmpty())
+		{
+			J.Reasons.Add(TEXT("no pose events (driver log LEVELBUILDER_DRIVER_POSE)"));
+		}
+		for (const FPoseEvent& E : Events)
+		{
+			if (E.Event == TEXT("missing"))
+			{
+				J.Reasons.Add(FString::Printf(TEXT("part %s component missing"), *E.Part));
+			}
+			J.Cycles = FMath::Max(J.Cycles, E.Cycle);
+		}
+		if (J.Cycles < Tol.Cycles)
+		{
+			J.Reasons.Add(FString::Printf(TEXT("cycles %d < %d"), J.Cycles, Tol.Cycles));
+		}
+		for (int32 Cycle = 1; Cycle <= J.Cycles; ++Cycle)
+		{
+			for (const TCHAR* Kind : {TEXT("open"), TEXT("return")})
+			{
+				const bool bOpen = FCString::Strcmp(Kind, TEXT("open")) == 0;
+				for (const FString& P : MovingParts)
+				{
+					const FPoseEvent* E = Events.FindByPredicate(
+						[&](const FPoseEvent& X) { return X.Cycle == Cycle && X.Part == P && X.Event == Kind; });
+					if (!E)
+					{
+						J.Reasons.Add(FString::Printf(TEXT("cycle %d: no %s event for %s"), Cycle, Kind, *P));
+						continue;
+					}
+					FPartPoseMax& M = J.Parts.FindOrAdd(P);
+					(bOpen ? M.OpenCm : M.ReturnCm) = FMath::Max(bOpen ? M.OpenCm : M.ReturnCm, E->DLocCm);
+					(bOpen ? M.OpenDeg : M.ReturnDeg) = FMath::Max(bOpen ? M.OpenDeg : M.ReturnDeg, E->DRotDeg);
+					const bool bMustMove = bOpen && CaseParts.Contains(P);
+					if (bMustMove && E->DLocCm < Tol.OpenMinCm && E->DRotDeg < Tol.OpenMinDeg)
+					{
+						J.Reasons.Add(FString::Printf(TEXT("cycle %d: %s did not open (%.3f cm, %.3f deg)"), Cycle, *P, E->DLocCm, E->DRotDeg));
+					}
+					else if (!bMustMove && (E->DLocCm > Tol.TolCm || E->DRotDeg > Tol.TolDeg))
+					{
+						J.Reasons.Add(FString::Printf(TEXT("cycle %d: %s %s off by %.3f cm, %.3f deg"), Cycle, *P,
+							bOpen ? TEXT("moved while not opened") : TEXT("did not return"), E->DLocCm, E->DRotDeg));
+					}
+				}
+			}
+		}
+		J.bOk = J.Reasons.IsEmpty();
+		return J;
+	}
+
 	TArray<FString> OpeningCameras()
 	{
 		return {TEXT("push"), TEXT("pull")};
