@@ -26,10 +26,10 @@ opening_rooms: {D1: R02, D2: R01, D3: R01, N1: R01, N2: R02, N3: R02, N4: R02, N
 # 피벗(경첩 축). 문짝은 문틀 안쪽 면(개구부 끝에서 50 mm 안쪽)·칸막이 중심선 y 7.015,
 # N2 위 북쪽 칸은 북쪽 경첩(y 6.0 − 0.05), 높이는 창대 1.06 + 아래 칸 0.55 + 중간틀 절반 0.025
 pivots_m:
-  Door_D1_LeafL: [0.70, 7.015, 0.0]
-  Door_D1_LeafR: [2.20, 7.015, 0.0]
-  Window_N2_Sash_10: [0.0, 5.95, 1.635]
-movable: [Door_D1_LeafL, Door_D1_LeafR]
+  Door_D1_Left: [0.70, 7.015, 0.0]
+  Door_D1_Right: [2.20, 7.015, 0.0]
+  Window_N2_Top_Right: [0.0, 5.95, 1.635]
+movable: [Door_D1_Left, Door_D1_Right]
 
 # 바닥: 피벗은 슬래브 남서 모서리(원본 -0.1, -0.1), 메시는 언리얼 y 반전 뒤 로컬 y −1015~0
 floor:
@@ -37,13 +37,14 @@ floor:
   location_m: [-0.1, -0.1, 0.0]
   mesh_bounds_ue_cm: [0.0, -1015.0, -20.0, 973.0, 0.0, 0.0]
 
-sashes: [Window_N1_Sash_00, Window_N2_Sash_00, Window_N2_Sash_01, Window_N2_Sash_10,
-         Window_N3_Sash_10, Window_N3_Sash_11, Window_N4_Sash_10, Window_N4_Sash_11]
+# 창짝 이름은 IFC 칸 위치(행 아래부터, 열은 실내에서 바깥을 본 좌우). dt-space 창은 모두 열 0(벽 시작 쪽)이 Right
+sashes: [Window_N1_Bottom, Window_N2_Bottom_Right, Window_N2_Bottom_Left, Window_N2_Top_Right,
+         Window_N3_Top_Right, Window_N3_Top_Left, Window_N4_Top_Right, Window_N4_Top_Left]
 led_count: 9
-# 쌍미닫이 두 창짝의 깊이 차(레일 25 mm). 끝까지 열면 서로의 닫힌 자리(Sash_10 [0.05, 1.00] ↔ Sash_11 [0.95, 1.90] m)
+# 쌍미닫이 두 창짝의 깊이 차(레일 25 mm). 끝까지 열면 서로의 닫힌 자리(Top_Right [0.05, 1.00] ↔ Top_Left [0.95, 1.90] m)
 sliding_pairs_m:
-  - [Window_N3_Sash_10, Window_N3_Sash_11, 0.025]
-  - [Window_N4_Sash_10, Window_N4_Sash_11, 0.025]
+  - [Window_N3_Top_Right, Window_N3_Top_Left, 0.025]
+  - [Window_N4_Top_Right, Window_N4_Top_Left, 0.025]
 
 folders:
   Wall_W1: Structure/Walls
@@ -67,17 +68,17 @@ actor_bounds_m:
   Ceiling_S1: {x: [-0.1, 9.63], y: [-0.1, 10.05], z: [2.8, 3.0]}  # 슬래브 외곽 판 하나, 아래면 실측 천장고, 두께 0.2 가정
 
 # 옆열림 창짝이 경첩에서 펼쳐지는 방위(N2 위 북쪽 칸: 북쪽 경첩 → 남쪽으로)
-side_hung_spread: {Window_N2_Sash_10: south}
+side_hung_spread: {Window_N2_Top_Right: south}
 
 # 선 트레이스(원본 좌표 시작 → 끝, 처음 맞는 액터 라벨 또는 clear)
 traces_m:
   - {name: floor_R01, start: [4.8, 8.5, 2.5], end: [4.8, 8.5, -0.5], expect: Floor_S1}
   - {name: floor_R02, start: [3.0, 3.54, 2.5], end: [3.0, 3.54, -0.5], expect: Floor_S1}
-  - {name: door_D1_closed, start: [0.9, 6.5, 1.0], end: [0.9, 7.6, 1.0], expect: Door_D1_LeafL}  # 왼쪽 문짝(유리 x 1.12~1.30 피함)
-  - {name: door_D2_closed, start: [8.75, 9.5, 1.0], end: [8.75, 10.6, 1.0], expect: Door_D2_LeafL}
+  - {name: door_D1_closed, start: [0.9, 6.5, 1.0], end: [0.9, 7.6, 1.0], expect: Door_D1_Left}  # 왼쪽 문짝(유리 x 1.12~1.30 피함)
+  - {name: door_D2_closed, start: [8.75, 9.5, 1.0], end: [8.75, 10.6, 1.0], expect: Door_D2_Left}
   - {name: wall_W5, start: [5.0, 6.5, 0.5], end: [5.0, 7.6, 0.5], expect: Wall_W5}
   - {name: window_N3_fixed, start: [2.8, 0.6, 1.4], end: [2.8, -0.6, 1.4], expect: Window_N3_Frame_Glass}  # 아래 고정 칸(1.05~1.70) 고정 유리
-  - {name: window_N3_sliding, start: [2.3, 0.6, 2.2], end: [2.3, -0.6, 2.2], expect: Window_N3_Sash_10}  # 위 미닫이 서쪽 칸
+  - {name: window_N3_sliding, start: [2.3, 0.6, 2.2], end: [2.3, -0.6, 2.2], expect: Window_N3_Top_Right}  # 위 미닫이 서쪽 칸
   - {name: ceiling_R02, start: [3.0, 3.54, 2.5], end: [3.0, 3.54, 3.2], expect: Ceiling_S1}
   - {name: ceiling_over_W5, start: [5.0, 7.015, 3.5], end: [5.0, 7.015, 2.5], expect: Ceiling_S1}  # 칸막이 위 틈 없음
   - {name: ceiling_over_W1, start: [5.0, -0.05, 3.5], end: [5.0, -0.05, 2.5], expect: Ceiling_S1}  # 외벽 위 단차 없음
@@ -87,9 +88,9 @@ open_side: {D1: north, D2: south, D3: south}
 # 위걸이 창짝의 아래 가장자리가 열려 나가는 방위(방 바깥쪽: 서쪽 외벽 W4 의 창은 서쪽)
 window_out_side: {N1: west, N2: west}
 
-# 유리 분리: 유리가 있는 부품은 본체(Nanite) + <부품>_Glass(Nanite 아님). 문짝은 왼쪽(LeafL)만 비전 유리
-glass_bodies: [Door_D1_LeafL, Door_D2_LeafL, Door_D3_LeafL, Window_N1_Frame, Window_N1_Sash_00, Window_N5_Frame]
-no_glass: [Door_D1_LeafR, Door_D1_Frame, Wall_W1]
+# 유리 분리: 유리가 있는 부품은 본체(Nanite) + <부품>_Glass(Nanite 아님). 문짝은 Left 만 비전 유리
+glass_bodies: [Door_D1_Left, Door_D2_Left, Door_D3_Left, Window_N1_Frame, Window_N1_Bottom, Window_N5_Frame]
+no_glass: [Door_D1_Right, Door_D1_Frame, Wall_W1]
 
 # 토글 그룹(액터 태그 Space.Group:<그룹>): 천장 1개, 천장 장치는 LED 9 + RectLight 9, 나머지는 그룹 없음
 groups:

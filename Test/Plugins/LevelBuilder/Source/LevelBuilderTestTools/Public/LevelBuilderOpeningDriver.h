@@ -33,7 +33,7 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LevelBuilder|Test")
 	FName TargetTag;
 
-	/** 열 부품(명세 Parts 의 이름, 예: LeafL). 비면 개구부 전체 */
+	/** 열 부품(명세 Parts 의 이름, 예: Left). 비면 개구부 전체 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LevelBuilder|Test")
 	FName TargetPart;
 

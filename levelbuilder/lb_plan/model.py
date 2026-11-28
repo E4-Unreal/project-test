@@ -22,7 +22,7 @@ from .floorplan import (
     read_rooms,
 )
 from .groups import CEILING, groups_for
-from .motion import Motion, door_open_yaw, sash_open, to_contract
+from .motion import Motion, door_open_yaw, outward_sign, sash_open, to_contract
 from .scene import Capture, SceneConfig
 
 AUTO_EYE_INSET = 0.4  # 자동 시점: 윤곽 모서리 안쪽 거리(m)
@@ -30,12 +30,12 @@ AUTO_EYE_Z = 1.7
 AUTO_AT_Z = 0.9
 AUTO_OPEN_BACK = 2.5  # 열림 미리보기: 문 중심에서 방 안쪽으로 물러난 거리(m)
 PACKED, UNIT, LOOSE = "packed", "unit", "loose"
-OPENING_KINDS = {"door_frame", "door_leaf", "window_frame", "window_sash"}
+OPENING_KINDS = {"door_frame", "door_panel", "window_frame", "window_panel"}
 ROLES = {
     "door_frame": "Frame",
     "window_frame": "Frame",
-    "door_leaf": "Leaf",
-    "window_sash": "Sash",
+    "door_panel": "Panel",
+    "window_panel": "Panel",
 }
 BP_HASH_LEN = 6
 
@@ -53,7 +53,7 @@ class Placement:
     folder: str
     movable: bool = False
     light: dict = field(default_factory=dict)
-    open: Motion | None = None  # 열린 자세(닫힌 자세에 더하는 증분), 문짝·창짝만
+    open: Motion | None = None  # 열린 자세(닫힌 자세에 더하는 증분), 문짝·창짝(Panel)만
     attach_to: str | None = None  # 붙을 본체 액터 라벨(유리)
     groups: tuple[
         str, ...
@@ -65,14 +65,14 @@ class Placement:
 class UnitPart:
     """문·창 BP 의 부품 메시 컴포넌트 하나. 위치·yaw 는 부모(BP 루트 또는 부모 부품) 기준 언리얼 cm·도"""
 
-    name: str  # 컴포넌트 이름 = 원래 배치 라벨의 끝(LeafL, Sash_10, Frame_Glass)
+    name: str  # 컴포넌트 이름 = 원래 배치 라벨의 끝(Left, Top_Right, Frame_Glass)
     label: str  # 원래 배치 라벨(<Door|Window>_<ID>_<name>)
     mesh: str
     location: tuple[float, float, float]
     yaw: float
     parent: str  # 부모 부품 이름, "" 이면 BP 루트
     movable: bool
-    role: str  # Frame | Leaf | Sash | Glass
+    role: str  # Frame | Panel | Glass
     motion: dict  # 언리얼 계약 동작(motion.to_contract)
 
 
@@ -319,6 +319,9 @@ def build_model(space_dir: Path) -> SpaceModel:
         a = wall.angle
         if o.kind == "door":
             folder = f"{room_folder}/Doors/{o.ident}"
+            if o.swing == "double-right":
+                # IFC 처럼 열리는 쪽이 문 로컬 +Y: 벽 방향 + 180°, 끝점 원점(문틀은 대칭이라 메시 그대로)
+                origin, a = (*wall.point(o.along1), 0.0), a + 180.0
             fname = names.door_frame(o)
             boxes = P.door_frame_boxes(o, wall.thickness)
             _add_part(parts, P.PartMesh(fname, "door_frame", boxes, "complex"))
@@ -328,17 +331,26 @@ def build_model(space_dir: Path) -> SpaceModel:
             clear_w = o.width - 2 * P.DOOR_FRAME_FACE
             leaf_h = o.height - P.DOOR_FRAME_FACE
             for side, sign, hinge_x, glass in (
-                ("L", 1, P.DOOR_FRAME_FACE, True),
-                ("R", -1, o.width - P.DOOR_FRAME_FACE, False),
+                ("Left", 1, P.DOOR_FRAME_FACE, True),
+                ("Right", -1, o.width - P.DOOR_FRAME_FACE, False),
             ):
-                lname = names.door_leaf(clear_w / 2, leaf_h, side)
+                lname = names.door_panel(clear_w / 2, leaf_h, side)
                 boxes = P.leaf_boxes(clear_w / 2, leaf_h, sign, glass)
-                _add_part(parts, P.PartMesh(lname, "door_leaf", boxes, "box"))
+                _add_part(parts, P.PartMesh(lname, "door_panel", boxes, "box"))
                 loc = _place(origin, a, (hinge_x, 0, 0))
-                label = f"Door_{o.ident}_Leaf{side}"
+                label = f"Door_{o.ident}_{side}"
                 pose = Motion(yaw=door_open_yaw(o, side, config.opening_defaults))
                 put(
-                    label, o.ident, "door_leaf", lname, loc, a, folder, True, None, pose
+                    label,
+                    o.ident,
+                    "door_panel",
+                    lname,
+                    loc,
+                    a,
+                    folder,
+                    True,
+                    None,
+                    pose,
                 )
         else:
             folder = f"{room_folder}/Windows/{o.ident}"
@@ -355,19 +367,22 @@ def build_model(space_dir: Path) -> SpaceModel:
                 a,
                 folder,
             )
+            # 열 좌우는 실내에서 바깥을 본 좌우(IFC): 바깥이 벽 오른쪽 법선 쪽이면 열 0 이 Right
+            col0_right = outward_sign(wall, rooms[o.room]) < 0
             for cell in P.window_cells(o):
                 if cell.op == "fixed":
                     continue
-                sname = names.window_sash(o, cell)
+                pos = P.window_panel_name(o, cell, col0_right)
+                sname = names.window_panel(o, pos)
                 boxes = P.sash_boxes(o, cell, slot)
-                _add_part(parts, P.PartMesh(sname, "window_sash", boxes, "box"))
+                _add_part(parts, P.PartMesh(sname, "window_panel", boxes, "box"))
                 loc = _place(origin, a, P.sash_pivot(o, cell))
-                label = f"Window_{o.ident}_Sash_{cell.row}{cell.col}"
+                label = f"Window_{o.ident}_{pos}"
                 pose = sash_open(o, cell, wall, rooms[o.room], config.opening_defaults)
                 put(
                     label,
                     o.ident,
-                    "window_sash",
+                    "window_panel",
                     sname,
                     loc,
                     a,

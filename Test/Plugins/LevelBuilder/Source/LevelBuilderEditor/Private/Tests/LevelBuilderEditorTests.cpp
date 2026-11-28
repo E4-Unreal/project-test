@@ -76,7 +76,7 @@ namespace LevelBuilderEditorTests
 		return M;
 	}
 
-	/** 문 BP 설명: Frame(고정), LeafL(Z +90° 회전, (50,0,0)), LeafL_Glass(LeafL 아래) */
+	/** 문 BP 설명: Frame(고정), Left(Z +90° 회전, (50,0,0)), Left_Glass(Left 아래) */
 	FOpeningBlueprintDesc DoorDesc(FName Name)
 	{
 		FOpeningBlueprintDesc D;
@@ -88,27 +88,27 @@ namespace LevelBuilderEditorTests
 		Frame.Mesh = TEXT("SM_Test_Cube");
 		D.Parts.Add(Frame);
 
-		FOpeningPartDesc Leaf;
-		Leaf.Name = TEXT("LeafL");
-		Leaf.Mesh = TEXT("SM_Test_Cube");
-		Leaf.Location = FVector(50, 0, 0);
-		Leaf.Movable = true;
-		D.Parts.Add(Leaf);
+		FOpeningPartDesc Panel;
+		Panel.Name = TEXT("Left");
+		Panel.Mesh = TEXT("SM_Test_Cube");
+		Panel.Location = FVector(50, 0, 0);
+		Panel.Movable = true;
+		D.Parts.Add(Panel);
 
 		FOpeningPartDesc Glass;
-		Glass.Name = TEXT("LeafL_Glass");
+		Glass.Name = TEXT("Left_Glass");
 		Glass.Mesh = TEXT("SM_Test_Cube");
-		Glass.Parent = TEXT("LeafL");
+		Glass.Parent = TEXT("Left");
 		Glass.Movable = true;
 		D.Parts.Add(Glass);
 
-		FLevelBuilderPartSpec LeafSpec;
-		LeafSpec.ComponentName = TEXT("LeafL");
-		LeafSpec.Role = ELevelBuilderPartRole::Leaf;
-		LeafSpec.Motion.Type = ELevelBuilderMotionType::Rotate;
-		LeafSpec.Motion.Axis = FVector::UpVector;
-		LeafSpec.Motion.OpenAngleDeg = 90.f;
-		D.Spec.Parts.Add(LeafSpec);
+		FLevelBuilderPartSpec PanelSpec;
+		PanelSpec.ComponentName = TEXT("Left");
+		PanelSpec.Role = ELevelBuilderPartRole::Panel;
+		PanelSpec.Motion.Type = ELevelBuilderMotionType::Rotate;
+		PanelSpec.Motion.Axis = FVector::UpVector;
+		PanelSpec.Motion.OpenAngleDeg = 90.f;
+		D.Spec.Parts.Add(PanelSpec);
 		return D;
 	}
 
@@ -167,7 +167,7 @@ bool FLevelBuilderManifestTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("round trip wall location"), Back.Packed[0].Location, FVector(100, 200, 0));
 	TestEqual(TEXT("round trip wall yaw"), Back.Packed[0].Rotation.Yaw, 90.0);
 	TestTrue(TEXT("round trip spec"), Back.Blueprints[0].Spec == M.Blueprints[0].Spec);
-	TestEqual(TEXT("round trip glass parent"), Back.Blueprints[0].Parts[2].Parent, FName(TEXT("LeafL")));
+	TestEqual(TEXT("round trip glass parent"), Back.Blueprints[0].Parts[2].Parent, FName(TEXT("Left")));
 
 	const FString Old = TEXT("{\"SchemaVersion\": 2, \"Root\": \"/Game/X\"}");
 	TestFalse(TEXT("other schema version is refused"), LevelBuilderManifestIO::Parse(Old, Back, Error));
@@ -215,23 +215,23 @@ bool FLevelBuilderBlueprintDefaultParentTest::RunTest(const FString& Parameters)
 	FLevelBuilderOpeningSpec Spec;
 	TestTrue(TEXT("implementer on spawned BP"), ULevelBuilderRuntimeLibrary::GetActorOpeningSpec(Actor, Spec));
 	TestEqual(TEXT("spec id is the BP name"), Spec.Id, Name);
-	TestEqual(TEXT("spec has the leaf"), Spec.Parts.Num(), 1);
+	TestEqual(TEXT("spec has the panel"), Spec.Parts.Num(), 1);
 
-	USceneComponent* Leaf = ULevelBuilderRuntimeLibrary::FindPartComponent(Actor, TEXT("LeafL"));
-	USceneComponent* Glass = ULevelBuilderRuntimeLibrary::FindPartComponent(Actor, TEXT("LeafL_Glass"));
+	USceneComponent* Panel = ULevelBuilderRuntimeLibrary::FindPartComponent(Actor, TEXT("Left"));
+	USceneComponent* Glass = ULevelBuilderRuntimeLibrary::FindPartComponent(Actor, TEXT("Left_Glass"));
 	TestNotNull(TEXT("frame component"), ULevelBuilderRuntimeLibrary::FindPartComponent(Actor, TEXT("Frame")));
-	if (!TestNotNull(TEXT("leaf component"), Leaf) || !TestNotNull(TEXT("glass component"), Glass))
+	if (!TestNotNull(TEXT("panel component"), Panel) || !TestNotNull(TEXT("glass component"), Glass))
 	{
 		return false;
 	}
-	TestTrue(TEXT("glass under leaf"), Glass->GetAttachParent() == Leaf);
-	TestEqual(TEXT("leaf movable"), Leaf->Mobility.GetValue(), EComponentMobility::Movable);
-	TestEqual(TEXT("leaf at (50,0,0)"), Leaf->GetRelativeLocation(), FVector(50, 0, 0));
+	TestTrue(TEXT("glass under panel"), Glass->GetAttachParent() == Panel);
+	TestEqual(TEXT("panel movable"), Panel->Mobility.GetValue(), EComponentMobility::Movable);
+	TestEqual(TEXT("panel at (50,0,0)"), Panel->GetRelativeLocation(), FVector(50, 0, 0));
 
 	TestTrue(TEXT("opens"), ULevelBuilderRuntimeLibrary::SetActorOpenAmount(Actor, 1.f, true));
-	TestTrue(TEXT("leaf yaw 90"), Leaf->GetRelativeRotation().Equals(FRotator(0, 90, 0), 0.1f));
+	TestTrue(TEXT("panel yaw 90"), Panel->GetRelativeRotation().Equals(FRotator(0, 90, 0), 0.1f));
 	ULevelBuilderRuntimeLibrary::SetActorOpenAmount(Actor, 0.f, true);
-	TestTrue(TEXT("leaf closed"), Leaf->GetRelativeRotation().Equals(FRotator::ZeroRotator, 0.1f));
+	TestTrue(TEXT("panel closed"), Panel->GetRelativeRotation().Equals(FRotator::ZeroRotator, 0.1f));
 
 	// 같은 이름으로 다시 빌드하면 갱신한다(단독 실행)
 	const FLevelBuilderResult Again = BuildDoors({DoorDesc(Name)});
@@ -270,7 +270,7 @@ bool FLevelBuilderBlueprintActorParentTest::RunTest(const FString& Parameters)
 
 	FLevelBuilderTestWorld W;
 	auto* Actor = Cast<ALevelBuilderTestDoubleOpening>(W.Spawn(BP->GeneratedClass));
-	TestNotNull(TEXT("leaf under native root"), ULevelBuilderRuntimeLibrary::FindPartComponent(Actor, TEXT("LeafL")));
+	TestNotNull(TEXT("panel under native root"), ULevelBuilderRuntimeLibrary::FindPartComponent(Actor, TEXT("Left")));
 	ULevelBuilderRuntimeLibrary::SetActorOpenAmount(Actor, 1.f, true);
 	TestEqual(TEXT("double got the call"), Actor->LastAlpha, 1.f);
 	return true;
@@ -373,8 +373,8 @@ bool FLevelBuilderSmallLevelTest::RunTest(const FString& Parameters)
 	}
 	TestEqual(TEXT("door label"), DoorActor->GetActorLabel(), FString(TEXT("Door_D1")));
 	TestTrue(TEXT("placed door opens"), ULevelBuilderRuntimeLibrary::SetActorOpenAmount(DoorActor, 1.f, true));
-	const USceneComponent* Leaf = ULevelBuilderRuntimeLibrary::FindPartComponent(DoorActor, TEXT("LeafL"));
-	TestTrue(TEXT("placed leaf yaw 90"), Leaf && Leaf->GetRelativeRotation().Equals(FRotator(0, 90, 0), 0.1f));
+	const USceneComponent* Panel = ULevelBuilderRuntimeLibrary::FindPartComponent(DoorActor, TEXT("Left"));
+	TestTrue(TEXT("placed panel yaw 90"), Panel && Panel->GetRelativeRotation().Equals(FRotator(0, 90, 0), 0.1f));
 	UEditorLoadingAndSavingUtils::NewBlankMap(false);
 	return true;
 }

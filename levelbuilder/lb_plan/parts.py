@@ -127,6 +127,33 @@ def mm(v: float) -> int:
 
 
 # --- 이름 ---------------------------------------------------------------------------
+# 문짝 위치: IFC 처럼 열리는 쪽(문 로컬 +Y)을 보고 좌우. Left = 로컬 x 0 경첩, Right = 로컬 x 폭 경첩
+DOOR_PANELS = ("Left", "Right")
+# 창 칸 위치(IFC PanelPosition): 행은 아래부터, 열은 실내에서 바깥을 본 왼쪽부터. 넷 이상인 축은 Row1…·Col1…
+ROW_NAMES = {2: ("Bottom", "Top"), 3: ("Bottom", "Middle", "Top")}
+COL_NAMES = {2: ("Left", "Right"), 3: ("Left", "Middle", "Right")}
+
+
+def _axis_name(i: int, n: int, names: dict, prefix: str) -> str | None:
+    if n == 1:
+        return None
+    return names[n][i] if n in names else f"{prefix}{i + 1}"
+
+
+def window_panel_name(o: Opening, cell: Cell, col0_right: bool) -> str:
+    """창 칸 이름(IFC 위치): <행>_<열>, 한 칸뿐인 축은 빼고 1×1 은 Middle.
+
+    - col0_right: 실내에서 바깥을 볼 때 열 0(벽 시작 쪽)이 오른쪽(바깥이 벽 오른쪽 법선 쪽)
+    """
+    n_rows, n_cols = len(o.rows), len(o.cols)
+    col = n_cols - 1 - cell.col if col0_right else cell.col
+    names = [
+        _axis_name(cell.row, n_rows, ROW_NAMES, "Row"),
+        _axis_name(col, n_cols, COL_NAMES, "Col"),
+    ]
+    return "_".join(x for x in names if x) or "Middle"
+
+
 class AssetNames:
     """메시 이름 규칙 SM_<prefix>_…"""
 
@@ -139,15 +166,18 @@ class AssetNames:
     def door_frame(self, o: Opening) -> str:
         return self("DoorFrame", f"{mm(o.width)}x{mm(o.height)}")
 
-    def door_leaf(self, width: float, height: float, side: str) -> str:
-        """문짝 이름에 치수(mm)를 넣어 한 공간의 다른 크기 문과 겹치지 않게"""
-        return self("DoorLeaf", f"{mm(width)}x{mm(height)}", side)
+    def door_panel(self, width: float, height: float, side: str) -> str:
+        """문짝 이름에 치수(mm)를 넣어 한 공간의 다른 크기 문과 겹치지 않게(side: Left|Right)"""
+        if side not in DOOR_PANELS:
+            raise ValueError(f"문짝 위치 {side!r} 미지원({'|'.join(DOOR_PANELS)})")
+        return self("DoorPanel", f"{mm(width)}x{mm(height)}", side)
 
     def window_frame(self, o: Opening) -> str:
         return self("Window", o.ident, "Frame")
 
-    def window_sash(self, o: Opening, cell: Cell) -> str:
-        return self("Window", o.ident, f"Sash_{cell.row}{cell.col}")
+    def window_panel(self, o: Opening, name: str) -> str:
+        """창짝 이름(name: window_panel_name 의 IFC 칸 위치)"""
+        return self("Window", o.ident, name)
 
     def led(self, size: tuple[float, float, float]) -> str:
         return self("LEDPanel", f"{mm(size[0])}x{mm(size[1])}")

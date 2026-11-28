@@ -94,16 +94,16 @@ bool FLevelBuilderComponentInstantTest::RunTest(const FString& Parameters)
 
 	TestTrue(TEXT("set returns true"), ULevelBuilderRuntimeLibrary::SetActorOpenAmount(Actor, 1.f, true));
 	TestEqual(TEXT("amount 1"), ULevelBuilderRuntimeLibrary::GetActorOpenAmount(Actor), 1.f);
-	TestTrue(TEXT("leaf yaw 90"), NearRot(Part(Actor, LevelBuilderTestRig::Leaf)->GetRelativeRotation(), FRotator(0, 90, 0)));
-	TestTrue(TEXT("leaf hinge stays"),
-		Part(Actor, LevelBuilderTestRig::Leaf)->GetRelativeLocation().Equals(FVector(10, 0, 0), 0.1));
-	// TestSash 닫힘 (0,20,100) yaw 90 에서 로컬 X 30 cm → 월드(부모) +Y 30
-	TestTrue(TEXT("sash slid"), Part(Actor, LevelBuilderTestRig::Sash)->GetRelativeLocation().Equals(FVector(0, 50, 100), 0.1));
+	TestTrue(TEXT("swing panel yaw 90"), NearRot(Part(Actor, LevelBuilderTestRig::SwingPanel)->GetRelativeRotation(), FRotator(0, 90, 0)));
+	TestTrue(TEXT("swing panel hinge stays"),
+		Part(Actor, LevelBuilderTestRig::SwingPanel)->GetRelativeLocation().Equals(FVector(10, 0, 0), 0.1));
+	// TestSlidePanel 닫힘 (0,20,100) yaw 90 에서 로컬 X 30 cm → 월드(부모) +Y 30
+	TestTrue(TEXT("slide panel slid"), Part(Actor, LevelBuilderTestRig::SlidePanel)->GetRelativeLocation().Equals(FVector(0, 50, 100), 0.1));
 	TestEqual(TEXT("state open"), Comp->GetOpenState(), ELevelBuilderOpenState::Open);
 
 	ULevelBuilderRuntimeLibrary::SetActorOpenAmount(Actor, 0.f, true);
-	TestTrue(TEXT("leaf back"), Part(Actor, LevelBuilderTestRig::Leaf)->GetRelativeTransform().Equals(LevelBuilderTestRig::LeafClosed(), 0.01));
-	TestTrue(TEXT("sash back"), Part(Actor, LevelBuilderTestRig::Sash)->GetRelativeTransform().Equals(LevelBuilderTestRig::SashClosed(), 0.01));
+	TestTrue(TEXT("swing panel back"), Part(Actor, LevelBuilderTestRig::SwingPanel)->GetRelativeTransform().Equals(LevelBuilderTestRig::SwingPanelClosed(), 0.01));
+	TestTrue(TEXT("slide panel back"), Part(Actor, LevelBuilderTestRig::SlidePanel)->GetRelativeTransform().Equals(LevelBuilderTestRig::SlidePanelClosed(), 0.01));
 	TestEqual(TEXT("state closed"), Comp->GetOpenState(), ELevelBuilderOpenState::Closed);
 
 	ULevelBuilderRuntimeLibrary::SetActorOpenAmount(Actor, 2.f, true);
@@ -138,7 +138,7 @@ bool FLevelBuilderComponentInterpolateTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("reaches 1"), ULevelBuilderRuntimeLibrary::GetActorOpenAmount(Actor), 1.f);
 	TestEqual(TEXT("state open"), Comp->GetOpenState(), ELevelBuilderOpenState::Open);
 	TestFalse(TEXT("tick off when still"), Comp->IsComponentTickEnabled());
-	TestTrue(TEXT("leaf open"), NearRot(Part(Actor, LevelBuilderTestRig::Leaf)->GetRelativeRotation(), FRotator(0, 90, 0)));
+	TestTrue(TEXT("swing panel open"), NearRot(Part(Actor, LevelBuilderTestRig::SwingPanel)->GetRelativeRotation(), FRotator(0, 90, 0)));
 
 	Comp->Close();
 	TestEqual(TEXT("state closing"), Comp->GetOpenState(), ELevelBuilderOpenState::Closing);
@@ -147,7 +147,7 @@ bool FLevelBuilderComponentInterpolateTest::RunTest(const FString& Parameters)
 		W.Tick(0.1f);
 	}
 	TestEqual(TEXT("back to 0"), ULevelBuilderRuntimeLibrary::GetActorOpenAmount(Actor), 0.f);
-	TestTrue(TEXT("leaf closed"), Part(Actor, LevelBuilderTestRig::Leaf)->GetRelativeTransform().Equals(LevelBuilderTestRig::LeafClosed(), 0.01));
+	TestTrue(TEXT("swing panel closed"), Part(Actor, LevelBuilderTestRig::SwingPanel)->GetRelativeTransform().Equals(LevelBuilderTestRig::SwingPanelClosed(), 0.01));
 
 	Comp->Toggle();
 	TestEqual(TEXT("toggle opens"), Comp->GetOpenState(), ELevelBuilderOpenState::Opening);
@@ -174,8 +174,8 @@ bool FLevelBuilderComponentMissingPartTest::RunTest(const FString& Parameters)
 	AActor* Actor = Comp->GetOwner();
 
 	ULevelBuilderRuntimeLibrary::SetActorOpenAmount(Actor, 1.f, true);
-	TestTrue(TEXT("leaf still opens"), NearRot(Part(Actor, LevelBuilderTestRig::Leaf)->GetRelativeRotation(), FRotator(0, 90, 0)));
-	TestTrue(TEXT("sash still opens"), Part(Actor, LevelBuilderTestRig::Sash)->GetRelativeLocation().Equals(FVector(0, 50, 100), 0.1));
+	TestTrue(TEXT("swing panel still opens"), NearRot(Part(Actor, LevelBuilderTestRig::SwingPanel)->GetRelativeRotation(), FRotator(0, 90, 0)));
+	TestTrue(TEXT("slide panel still opens"), Part(Actor, LevelBuilderTestRig::SlidePanel)->GetRelativeLocation().Equals(FVector(0, 50, 100), 0.1));
 	return true;
 }
 
@@ -210,41 +210,41 @@ bool FLevelBuilderComponentPartInstantTest::RunTest(const FString& Parameters)
 	const FName Unknown(TEXT("NoSuchPart"));
 
 	// 명세를 받은 직후(Set 전·컴포넌트 찾기 전)에도 부품 상태가 있다
-	TestEqual(TEXT("leaf 0 before any set"), ULevelBuilderRuntimeLibrary::GetActorPartOpenAmount(Actor, Leaf), 0.f);
-	TestEqual(TEXT("sash 0 before any set"), ULevelBuilderRuntimeLibrary::GetActorPartOpenAmount(Actor, Sash), 0.f);
+	TestEqual(TEXT("swing panel 0 before any set"), ULevelBuilderRuntimeLibrary::GetActorPartOpenAmount(Actor, SwingPanel), 0.f);
+	TestEqual(TEXT("slide panel 0 before any set"), ULevelBuilderRuntimeLibrary::GetActorPartOpenAmount(Actor, SlidePanel), 0.f);
 	TestEqual(TEXT("unknown part -1"), ULevelBuilderRuntimeLibrary::GetActorPartOpenAmount(Actor, Unknown), -1.f);
 	TestEqual(TEXT("fixed part 0"), ULevelBuilderRuntimeLibrary::GetActorPartOpenAmount(Actor, Frame), 0.f);
 
-	TestTrue(TEXT("part set returns true"), ULevelBuilderRuntimeLibrary::SetActorPartOpenAmount(Actor, Leaf, 1.f, true));
-	TestEqual(TEXT("leaf 1"), ULevelBuilderRuntimeLibrary::GetActorPartOpenAmount(Actor, Leaf), 1.f);
-	TestEqual(TEXT("sash still 0"), ULevelBuilderRuntimeLibrary::GetActorPartOpenAmount(Actor, Sash), 0.f);
-	TestTrue(TEXT("leaf yaw 90"), NearRot(Part(Actor, Leaf)->GetRelativeRotation(), FRotator(0, 90, 0)));
-	TestTrue(TEXT("sash stays closed"), Part(Actor, Sash)->GetRelativeTransform().Equals(SashClosed(), 0.01));
+	TestTrue(TEXT("part set returns true"), ULevelBuilderRuntimeLibrary::SetActorPartOpenAmount(Actor, SwingPanel, 1.f, true));
+	TestEqual(TEXT("swing panel 1"), ULevelBuilderRuntimeLibrary::GetActorPartOpenAmount(Actor, SwingPanel), 1.f);
+	TestEqual(TEXT("slide panel still 0"), ULevelBuilderRuntimeLibrary::GetActorPartOpenAmount(Actor, SlidePanel), 0.f);
+	TestTrue(TEXT("swing panel yaw 90"), NearRot(Part(Actor, SwingPanel)->GetRelativeRotation(), FRotator(0, 90, 0)));
+	TestTrue(TEXT("slide panel stays closed"), Part(Actor, SlidePanel)->GetRelativeTransform().Equals(SlidePanelClosed(), 0.01));
 	TestEqual(TEXT("whole amount is the max"), ULevelBuilderRuntimeLibrary::GetActorOpenAmount(Actor), 1.f);
 	TestEqual(TEXT("state open"), Comp->GetOpenState(), ELevelBuilderOpenState::Open);
 
 	// 전체 값은 모든 움직이는 부품에 같은 값
 	ULevelBuilderRuntimeLibrary::SetActorOpenAmount(Actor, 0.5f, true);
-	TestEqual(TEXT("leaf follows whole set"), ULevelBuilderRuntimeLibrary::GetActorPartOpenAmount(Actor, Leaf), 0.5f);
-	TestEqual(TEXT("sash follows whole set"), ULevelBuilderRuntimeLibrary::GetActorPartOpenAmount(Actor, Sash), 0.5f);
+	TestEqual(TEXT("swing panel follows whole set"), ULevelBuilderRuntimeLibrary::GetActorPartOpenAmount(Actor, SwingPanel), 0.5f);
+	TestEqual(TEXT("slide panel follows whole set"), ULevelBuilderRuntimeLibrary::GetActorPartOpenAmount(Actor, SlidePanel), 0.5f);
 	TestEqual(TEXT("fixed part stays 0"), ULevelBuilderRuntimeLibrary::GetActorPartOpenAmount(Actor, Frame), 0.f);
 
-	ULevelBuilderRuntimeLibrary::SetActorPartOpenAmount(Actor, Sash, 1.f, true);
+	ULevelBuilderRuntimeLibrary::SetActorPartOpenAmount(Actor, SlidePanel, 1.f, true);
 	TestEqual(TEXT("whole amount max after one part"), ULevelBuilderRuntimeLibrary::GetActorOpenAmount(Actor), 1.f);
-	TestEqual(TEXT("leaf untouched"), ULevelBuilderRuntimeLibrary::GetActorPartOpenAmount(Actor, Leaf), 0.5f);
-	// TestSash 닫힘 (0,20,100) yaw 90 에서 로컬 X 30 cm → 부모 +Y 30
-	TestTrue(TEXT("sash slid"), Part(Actor, Sash)->GetRelativeLocation().Equals(FVector(0, 50, 100), 0.1));
+	TestEqual(TEXT("swing panel untouched"), ULevelBuilderRuntimeLibrary::GetActorPartOpenAmount(Actor, SwingPanel), 0.5f);
+	// TestSlidePanel 닫힘 (0,20,100) yaw 90 에서 로컬 X 30 cm → 부모 +Y 30
+	TestTrue(TEXT("slide panel slid"), Part(Actor, SlidePanel)->GetRelativeLocation().Equals(FVector(0, 50, 100), 0.1));
 
 	// 모르는 부품·고정 부품은 경고 후 무시
 	ULevelBuilderRuntimeLibrary::SetActorPartOpenAmount(Actor, Unknown, 0.f, true);
 	ULevelBuilderRuntimeLibrary::SetActorPartOpenAmount(Actor, Frame, 1.f, true);
-	TestEqual(TEXT("ignored sets leave leaf"), ULevelBuilderRuntimeLibrary::GetActorPartOpenAmount(Actor, Leaf), 0.5f);
-	TestEqual(TEXT("ignored sets leave sash"), ULevelBuilderRuntimeLibrary::GetActorPartOpenAmount(Actor, Sash), 1.f);
+	TestEqual(TEXT("ignored sets leave swing panel"), ULevelBuilderRuntimeLibrary::GetActorPartOpenAmount(Actor, SwingPanel), 0.5f);
+	TestEqual(TEXT("ignored sets leave slide panel"), ULevelBuilderRuntimeLibrary::GetActorPartOpenAmount(Actor, SlidePanel), 1.f);
 	TestEqual(TEXT("fixed part still 0"), ULevelBuilderRuntimeLibrary::GetActorPartOpenAmount(Actor, Frame), 0.f);
 	TestTrue(TEXT("frame not moved"), Part(Actor, Frame)->GetRelativeTransform().Equals(FTransform::Identity, 0.01));
 
-	ULevelBuilderRuntimeLibrary::SetActorPartOpenAmount(Actor, Leaf, 2.f, true);
-	TestEqual(TEXT("part 2 clamps to 1"), ULevelBuilderRuntimeLibrary::GetActorPartOpenAmount(Actor, Leaf), 1.f);
+	ULevelBuilderRuntimeLibrary::SetActorPartOpenAmount(Actor, SwingPanel, 2.f, true);
+	TestEqual(TEXT("part 2 clamps to 1"), ULevelBuilderRuntimeLibrary::GetActorPartOpenAmount(Actor, SwingPanel), 1.f);
 	ULevelBuilderRuntimeLibrary::SetActorOpenAmount(Actor, 0.f, true);
 	TestEqual(TEXT("all closed"), Comp->GetOpenState(), ELevelBuilderOpenState::Closed);
 	TestFalse(TEXT("no tick when still"), Comp->IsComponentTickEnabled());
@@ -264,45 +264,45 @@ bool FLevelBuilderComponentPartInterpolateTest::RunTest(const FString& Parameter
 	auto Amount = [Actor](FName Name) { return ULevelBuilderRuntimeLibrary::GetActorPartOpenAmount(Actor, Name); };
 
 	// 한 부품 열기: Opening → Open, 다른 부품은 그대로
-	ULevelBuilderRuntimeLibrary::SetActorPartOpenAmount(Actor, Leaf, 1.f, false);
+	ULevelBuilderRuntimeLibrary::SetActorPartOpenAmount(Actor, SwingPanel, 1.f, false);
 	TestEqual(TEXT("state opening"), Comp->GetOpenState(), ELevelBuilderOpenState::Opening);
 	TestTrue(TEXT("ticks while moving"), Comp->IsComponentTickEnabled());
 	W.Tick(0.25f);
-	TestNearlyEqual(TEXT("leaf 0.25 after 0.25 s at 1.0/s"), Amount(Leaf), 0.25f, 0.001f);
-	TestEqual(TEXT("sash not moving"), Amount(Sash), 0.f);
+	TestNearlyEqual(TEXT("swing panel 0.25 after 0.25 s at 1.0/s"), Amount(SwingPanel), 0.25f, 0.001f);
+	TestEqual(TEXT("slide panel not moving"), Amount(SlidePanel), 0.f);
 	for (int32 i = 0; i < 100 && Comp->GetOpenState() != ELevelBuilderOpenState::Open; ++i)
 	{
 		W.Tick(0.1f);
 	}
-	TestEqual(TEXT("leaf reaches 1"), Amount(Leaf), 1.f);
+	TestEqual(TEXT("swing panel reaches 1"), Amount(SwingPanel), 1.f);
 	TestEqual(TEXT("state open"), Comp->GetOpenState(), ELevelBuilderOpenState::Open);
 	TestFalse(TEXT("tick off when still"), Comp->IsComponentTickEnabled());
-	TestTrue(TEXT("sash stays closed"), Part(Actor, Sash)->GetRelativeTransform().Equals(SashClosed(), 0.01));
+	TestTrue(TEXT("slide panel stays closed"), Part(Actor, SlidePanel)->GetRelativeTransform().Equals(SlidePanelClosed(), 0.01));
 
 	// 그 부품 닫기: Closing → Closed
-	ULevelBuilderRuntimeLibrary::SetActorPartOpenAmount(Actor, Leaf, 0.f, false);
+	ULevelBuilderRuntimeLibrary::SetActorPartOpenAmount(Actor, SwingPanel, 0.f, false);
 	TestEqual(TEXT("state closing"), Comp->GetOpenState(), ELevelBuilderOpenState::Closing);
 	for (int32 i = 0; i < 100 && Comp->GetOpenState() != ELevelBuilderOpenState::Closed; ++i)
 	{
 		W.Tick(0.1f);
 	}
-	TestEqual(TEXT("leaf back to 0"), Amount(Leaf), 0.f);
-	TestTrue(TEXT("leaf closed pose"), Part(Actor, Leaf)->GetRelativeTransform().Equals(LeafClosed(), 0.01));
+	TestEqual(TEXT("swing panel back to 0"), Amount(SwingPanel), 0.f);
+	TestTrue(TEXT("swing panel closed pose"), Part(Actor, SwingPanel)->GetRelativeTransform().Equals(SwingPanelClosed(), 0.01));
 
 	// 한 부품은 닫히고 다른 부품은 열리면 Opening 이 앞선다. 보간도 부품마다
-	ULevelBuilderRuntimeLibrary::SetActorPartOpenAmount(Actor, Leaf, 1.f, true);
-	ULevelBuilderRuntimeLibrary::SetActorPartOpenAmount(Actor, Leaf, 0.f, false);
-	ULevelBuilderRuntimeLibrary::SetActorPartOpenAmount(Actor, Sash, 1.f, false);
+	ULevelBuilderRuntimeLibrary::SetActorPartOpenAmount(Actor, SwingPanel, 1.f, true);
+	ULevelBuilderRuntimeLibrary::SetActorPartOpenAmount(Actor, SwingPanel, 0.f, false);
+	ULevelBuilderRuntimeLibrary::SetActorPartOpenAmount(Actor, SlidePanel, 1.f, false);
 	TestEqual(TEXT("opening wins over closing"), Comp->GetOpenState(), ELevelBuilderOpenState::Opening);
 	W.Tick(0.25f);
-	TestNearlyEqual(TEXT("leaf closing 0.75"), Amount(Leaf), 0.75f, 0.001f);
-	TestNearlyEqual(TEXT("sash opening 0.25"), Amount(Sash), 0.25f, 0.001f);
+	TestNearlyEqual(TEXT("swing panel closing 0.75"), Amount(SwingPanel), 0.75f, 0.001f);
+	TestNearlyEqual(TEXT("slide panel opening 0.25"), Amount(SlidePanel), 0.25f, 0.001f);
 	for (int32 i = 0; i < 100 && Comp->IsComponentTickEnabled(); ++i)
 	{
 		W.Tick(0.1f);
 	}
-	TestEqual(TEXT("leaf closed"), Amount(Leaf), 0.f);
-	TestEqual(TEXT("sash open"), Amount(Sash), 1.f);
+	TestEqual(TEXT("swing panel closed"), Amount(SwingPanel), 0.f);
+	TestEqual(TEXT("slide panel open"), Amount(SlidePanel), 1.f);
 	TestEqual(TEXT("state open (max > 0)"), Comp->GetOpenState(), ELevelBuilderOpenState::Open);
 
 	// Toggle 은 개구부 전체: Open 이면 모두 닫는다
@@ -312,7 +312,7 @@ bool FLevelBuilderComponentPartInterpolateTest::RunTest(const FString& Parameter
 	{
 		W.Tick(0.1f);
 	}
-	TestEqual(TEXT("sash closed by toggle"), Amount(Sash), 0.f);
+	TestEqual(TEXT("slide panel closed by toggle"), Amount(SlidePanel), 0.f);
 	return true;
 }
 

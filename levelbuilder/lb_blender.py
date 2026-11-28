@@ -44,9 +44,9 @@ SLOT_COLORS = {
 }
 RENDER_KINDS = (
     "door_frame",
-    "door_leaf",
+    "door_panel",
     "window_frame",
-    "window_sash",
+    "window_panel",
     "led",
     "glass",
 )
@@ -56,9 +56,9 @@ KIND_ORDER = [
     "column",
     "ceiling",
     "door_frame",
-    "door_leaf",
+    "door_panel",
     "window_frame",
-    "window_sash",
+    "window_panel",
     "led",
 ]
 INPUT_FILES = ("floorplan.yaml", "scene.yaml")

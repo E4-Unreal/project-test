@@ -56,19 +56,19 @@ bool FLevelBuilderDriverPartTest::RunTest(const FString& Parameters)
 	ILevelBuilderOpening::Execute_ApplyOpeningSpec(Door, LevelBuilderTestRig::MakeSpec());
 	auto* Driver = Cast<ALevelBuilderOpeningDriver>(W.Spawn(ALevelBuilderOpeningDriver::StaticClass()));
 	Driver->TargetTag = Tag;
-	Driver->TargetPart = LevelBuilderTestRig::Leaf;
+	Driver->TargetPart = LevelBuilderTestRig::SwingPanel;
 
 	Driver->OpenAmount = 0.5f;
 	W.Tick(0.1f);
 	TestEqual(TEXT("part call sent"), Door->PartSetCount, 1);
-	TestEqual(TEXT("part name passed"), Door->LastPart, LevelBuilderTestRig::Leaf);
+	TestEqual(TEXT("part name passed"), Door->LastPart, LevelBuilderTestRig::SwingPanel);
 	TestEqual(TEXT("part value passed"), Door->LastPartAlpha, 0.5f);
 	TestTrue(TEXT("part sent instantly"), Door->bLastInstant);
 	TestEqual(TEXT("whole-opening call not used"), Door->SetCount, 0);
 	TestEqual(TEXT("only that part opened"),
-		ULevelBuilderRuntimeLibrary::GetActorPartOpenAmount(Door, LevelBuilderTestRig::Leaf), 0.5f);
+		ULevelBuilderRuntimeLibrary::GetActorPartOpenAmount(Door, LevelBuilderTestRig::SwingPanel), 0.5f);
 	TestEqual(TEXT("other part stays closed"),
-		ULevelBuilderRuntimeLibrary::GetActorPartOpenAmount(Door, LevelBuilderTestRig::Sash), 0.f);
+		ULevelBuilderRuntimeLibrary::GetActorPartOpenAmount(Door, LevelBuilderTestRig::SlidePanel), 0.f);
 	return true;
 }
 

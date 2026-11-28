@@ -44,7 +44,16 @@ class ILevelBuilderOpening
     모두 도달했으면 최댓값 > 0 이면 Open, 아니면 Closed. `Toggle()` 은 Open·Opening 이면 전체 닫기, 아니면 전체 열기.
 - 동작(`FLevelBuilderMotion`): `Rotate` 는 부품 로컬 축(원점 = 경첩)으로 `닫힌 회전 * FQuat(Axis, OpenAngleDeg × Alpha)`,
   `Slide` 는 부품 로컬 방향 `OpenOffsetCm × Alpha` 이동이다. FRotator yaw +θ 는 `Axis (0,0,1)`·`+θ`, roll +θ 는 `Axis (1,0,0)`·`−θ`.
-- 명세에는 `Version` 이 있고 필드는 추가만 한다. `Id` 는 BP 유형 이름(BlueprintName)이고, 개구부 하나하나는 액터 태그로 가른다.
+- 명세에는 `Version` 이 있다. 개발 단계라 `Version` 은 1 로 고정하고, 바뀐 내용은 아래 "계약 변경 기록"에 날짜와 함께 적는다. `Id` 는 BP 유형 이름(BlueprintName)이고, 개구부 하나하나는 액터 태그로 가른다.
+
+### 계약 변경 기록
+
+개발 단계라 명세 `Version` 은 1 로 고정하고, 바뀐 내용만 여기 날짜와 함께 적는다.
+
+- 2026-11-29: 부품별 여닫기(`SetPartOpenAmount`·`GetPartOpenAmount`) 추가.
+- 2026-11-29: 부품 역할 `Leaf`·`Sash` 를 `Panel` 하나로 합침(`Frame`·`Panel`·`Glass`). 부품 이름은 IFC 위치다:
+  문짝은 열리는 쪽(문 로컬 +Y)을 보고 `Left`·`Right`(+ 유리 `Left_Glass`), 창짝은 실내에서 바깥을 본 칸 위치
+  (`Bottom`·`Top_Right` …, 행은 아래부터 `Bottom·Middle·Top`, 열은 `Left·Middle·Right`).
 
 ### 게임 쪽 구현 두 가지
 
@@ -107,11 +116,11 @@ BP(`/Game/Spaces/**/Blueprints/`)가 저장된 명세대로 열리고 닫히는�
  "Blueprints": [
   {"BlueprintName": "BP_DtSpace_Door_160x210_76e046", "Kind": "Door", "ParentClass": "", "ComponentClass": "",
    "Spec": {"Version": 1, "Id": "BP_DtSpace_Door_160x210_76e046", "Kind": "Door",
-            "Parts": [{"ComponentName": "LeafL", "Role": "Leaf",
+            "Parts": [{"ComponentName": "Left", "Role": "Panel",
                        "Motion": {"Type": "Rotate", "Axis": {"X": 0, "Y": 0, "Z": 1}, "OpenAngleDeg": -90}}]},
    "Parts": [{"Name": "Frame", "Mesh": "SM_…_Frame", "Parent": "", "Location": {"X": 0, "Y": 0, "Z": 0},
               "Rotation": {"Pitch": 0, "Yaw": 0, "Roll": 0}, "Movable": false},
-             {"Name": "LeafL_Glass", "Mesh": "SM_…_Glass", "Parent": "LeafL", "Movable": true}]}
+             {"Name": "Left_Glass", "Mesh": "SM_…_Glass", "Parent": "Left", "Movable": true}]}
  ],
  "BuildingLabel": "BPP_DtSpace_Building", "BuildingFolder": "Structure", "BuildingTags": ["Space:dt-space"],
  "Packed": [{"Label": "Wall_W1", "Mesh": "SM_DtSpace_Wall_W1", "Location": {"X": -10, "Y": 10, "Z": 0},

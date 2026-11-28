@@ -512,14 +512,14 @@ def check_open_directions(model, expect: dict, failures: list) -> dict:
         yield from ((p, before[p.label][1], after[p.label]) for p in targets)
 
     for oid, side in (expect.get("open_side") or {}).items():
-        for p, _, (fwd, back) in measure(oid, ("door_leaf",), side, False):
+        for p, _, (fwd, back) in measure(oid, ("door_panel",), side, False):
             out[f"{p.label}.open_{side}_cm"] = [round(fwd, 1), round(back, 1)]
             if fwd < DOOR_MIN_SPREAD_CM or back > DOOR_MAX_BACK_CM:
                 failures.append(
                     f"{p.label} 열림 방향이 {side} 아님: 앞 {fwd:.1f} cm, 뒤 {back:.1f} cm"
                 )
     for oid, side in (expect.get("window_out_side") or {}).items():
-        for p, (b0, _), (a0, _) in measure(oid, ("window_sash",), side, True):
+        for p, (b0, _), (a0, _) in measure(oid, ("window_panel",), side, True):
             out[f"{p.label}.out_{side}_cm"] = round(a0 - b0, 1)
             if a0 - b0 < SASH_MIN_PUSH_CM:
                 failures.append(

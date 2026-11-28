@@ -98,7 +98,7 @@ private:
 		FString Path;
 		FString Name;
 		FString OpeningId;
-		/** 여닫이 사례(LeafL·Sash_10·All …). 옛 이름이면 빈 값 */
+		/** 여닫이 사례(Left·Top_Right·All …). 옛 이름이면 빈 값 */
 		FString Case;
 		double Duration = 0.0;
 		TArray<TPair<FString, double>> Markers;

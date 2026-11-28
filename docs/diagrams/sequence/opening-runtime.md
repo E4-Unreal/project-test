@@ -8,7 +8,7 @@ sequenceDiagram
   participant T as 게임·테스트·검사·벤치
   participant L as RuntimeLibrary
   participant C as 구현체(기본 컴포넌트)
-  participant M as LeafL·LeafR 메시
+  participant M as Left·Right 메시
   C->>M: BeginPlay: 이름으로 찾고 닫힌 변환 기억
   T->>L: SetActorOpenAmount(문 액터, 1, 즉시?)
   L->>L: FindOpening(액터·컴포넌트)

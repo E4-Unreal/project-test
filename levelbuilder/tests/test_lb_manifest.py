@@ -8,13 +8,14 @@ import json
 import math
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import yaml
 
 PIPELINE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PIPELINE))
-from lb_plan import manifest, motion
+from lb_plan import coords, manifest, motion, parts
 from lb_plan.model import LOOSE, PACKED, UNIT, build_model
 
 DT = PIPELINE.parent / "spaces" / "dt-space"
@@ -110,7 +111,7 @@ def test_bundles_dt_space(dt):
         p.bundle == LOOSE for p in dt.placements if p.kind in ("rect_light", "led")
     )
     assert _placement(dt, "Wall_W1").bundle == PACKED
-    assert _placement(dt, "Door_D1_LeafL_Glass").bundle == UNIT
+    assert _placement(dt, "Door_D1_Left_Glass").bundle == UNIT
 
 
 def test_doors_share_one_blueprint(dt):
@@ -126,13 +127,98 @@ def test_doors_share_one_blueprint(dt):
 def test_part_names_and_labels(dt):
     # BP 컴포넌트 이름 = 원래 라벨의 끝, 라벨 = <Door|Window>_<ID>_<컴포넌트>(expect.yaml 기대값과 같은 규칙)
     names = {u.name for u in dt.units["D1"].parts}
-    assert names == {"Frame", "LeafL", "LeafR", "LeafL_Glass"}
+    assert names == {"Frame", "Left", "Right", "Left_Glass"}
     assert {u.label for u in dt.units["N3"].parts} >= {
-        "Window_N3_Sash_10",
+        "Window_N3_Top_Right",
         "Window_N3_Frame_Glass",
     }
-    glass = next(u for u in dt.units["D1"].parts if u.name == "LeafL_Glass")
-    assert glass.parent == "LeafL" and glass.movable and glass.role == "Glass"
+    glass = next(u for u in dt.units["D1"].parts if u.name == "Left_Glass")
+    assert glass.parent == "Left" and glass.movable and glass.role == "Glass"
+    roles = {u.name: u.role for u in dt.units["N2"].parts}
+    assert roles == {
+        "Frame": "Frame",
+        "Frame_Glass": "Glass",
+        "Bottom_Right": "Panel",
+        "Bottom_Right_Glass": "Glass",
+        "Bottom_Left": "Panel",
+        "Bottom_Left_Glass": "Glass",
+        "Top_Right": "Panel",
+        "Top_Right_Glass": "Glass",
+    }
+
+
+def _free_end_compass(p, sign):
+    """문짝 자유단(문 단위 로컬 +x·sign)을 열린 자세만큼 돌린 방위(원본)"""
+    d = coords.rotate((float(sign), 0.0), -p.yaw)
+    return motion.compass(coords.rotate(d, -p.open.yaw))
+
+
+def test_double_right_door_uses_ifc_left(tmp_path):
+    # D1(W5 서→동, 칸막이 y 7.015)을 double-right 로: 남쪽으로 열림. 남쪽을 보고 왼쪽 = 동쪽 → Left 경첩 x 2.20
+    m = build_model(
+        _copy_space(tmp_path, plan_edit=_set_opening("D1", swing="double-right"))
+    )
+    left, right = _placement(m, "Door_D1_Left"), _placement(m, "Door_D1_Right")
+    assert left.location == pytest.approx((220.0, -701.5, 0.0), abs=1e-3)
+    assert right.location == pytest.approx((70.0, -701.5, 0.0), abs=1e-3)
+    assert _free_end_compass(left, 1) == "south"
+    assert _free_end_compass(right, -1) == "south"
+    assert left.open.yaw == -90.0 and right.open.yaw == 90.0
+    assert left.mesh.endswith("_DoorPanel_750x2050_Left")
+    assert _placement(m, "Door_D1_Left_Glass").attach_to == "Door_D1_Left"
+
+
+def test_double_left_and_right_share_panel_meshes(tmp_path):
+    # 같은 크기 double-left(D1) + double-right(D2) 가 한 공간에 있어도 문짝 메시 이름 충돌 없음(메시 공유)
+    m = build_model(
+        _copy_space(tmp_path, plan_edit=_set_opening("D2", swing="double-right"))
+    )
+    a = m.config.asset_name
+    meshes = sorted({p.mesh for p in m.placements if p.kind == "door_panel"})
+    assert meshes == [
+        f"SM_{a}_DoorPanel_750x2050_Left",
+        f"SM_{a}_DoorPanel_750x2050_Right",
+    ]
+
+
+def test_window_col0_left_when_outside_is_left_normal(tmp_path):
+    # N5(W5 서→동, R02 소속): 바깥(북쪽 R01)이 벽 왼쪽 법선 쪽 → 실내에서 북쪽을 보면 열 0(서쪽)이 Left
+    def two_cols(plan):
+        _opening(plan, "N5")["panels"] = {
+            "cols": [3.305, 3.305],
+            "operation": [["top-hung", "fixed"]],
+        }
+
+    m = build_model(_copy_space(tmp_path, plan_edit=two_cols))
+    labels = {
+        p.label for p in m.placements if p.kind == "window_panel" and p.ident == "N5"
+    }
+    assert labels == {"Window_N5_Left"}
+
+
+def test_window_panel_name_rules():
+    def o(rows, cols):
+        return SimpleNamespace(rows=rows, cols=cols)
+
+    def cell(r, c):
+        return parts.Cell(r, c, "top-hung", 0, 1, 0, 1)
+
+    assert parts.window_panel_name(o([1.0], [1.0]), cell(0, 0), False) == "Middle"
+    tall = o([1.0, 1.0, 1.0], [1.0])
+    assert [parts.window_panel_name(tall, cell(r, 0), True) for r in range(3)] == [
+        "Bottom",
+        "Middle",
+        "Top",
+    ]
+    wide = o([1.0, 1.0], [1.0] * 4)
+    assert parts.window_panel_name(wide, cell(0, 0), False) == "Bottom_Col1"
+    assert parts.window_panel_name(wide, cell(1, 0), True) == "Top_Col4"
+    pair = o([1.0], [1.0, 1.0, 1.0])
+    assert [parts.window_panel_name(pair, cell(0, c), True) for c in range(3)] == [
+        "Right",
+        "Middle",
+        "Left",
+    ]
 
 
 def test_unit_relative_transforms_restore_world(dt):
@@ -206,15 +292,15 @@ def test_opening_defaults_from_scene(tmp_path):
         s["opening_defaults"] = {"door_angle": 100, "top_hung_angle": 20}
 
     m = build_model(_copy_space(tmp_path, scene_edit=scene))
-    assert _placement(m, "Door_D1_LeafL").open.yaw == -100.0
-    assert abs(_placement(m, "Window_N1_Sash_00").open.roll) == 20.0
+    assert _placement(m, "Door_D1_Left").open.yaw == -100.0
+    assert abs(_placement(m, "Window_N1_Bottom").open.roll) == 20.0
 
 
 def test_opening_overrides(tmp_path, dt):
-    base_roll = _placement(dt, "Window_N1_Sash_00").open.roll
+    base_roll = _placement(dt, "Window_N1_Bottom").open.roll
     edit = _set_opening("N1", open_angle=40, open_to="inside")
     m = build_model(_copy_space(tmp_path, plan_edit=edit))
-    roll = _placement(m, "Window_N1_Sash_00").open.roll
+    roll = _placement(m, "Window_N1_Bottom").open.roll
     assert abs(roll) == 40.0
     assert math.copysign(1, roll) == -math.copysign(1, base_roll)  # 안쪽으로 뒤집힘
 
@@ -223,12 +309,12 @@ def test_open_distance(tmp_path):
     m = build_model(
         _copy_space(tmp_path, plan_edit=_set_opening("N3", open_distance=0.3))
     )
-    off = _placement(m, "Window_N3_Sash_10").open.offset
+    off = _placement(m, "Window_N3_Top_Right").open.offset
     assert abs(math.hypot(off[0], off[1]) - 30.0) < 1e-6
 
 
 @pytest.mark.parametrize("oid", ["N3", "N4"])
-@pytest.mark.parametrize("label", ["Sash_10", "Sash_11"])
+@pytest.mark.parametrize("label", ["Top_Right", "Top_Left"])
 def test_sliding_default_travel_full(dt, oid, label):
     # 위 칸 맑은 폭 0.925 m − 창틀 절반 0.025 m = 0.90 m(끝까지, 상대 창짝의 닫힌 자리)
     off = _placement(dt, f"Window_{oid}_{label}").open.offset
@@ -253,7 +339,7 @@ def test_sliding_without_neighbor_needs_distance(tmp_path):
     other = tmp_path / "with-distance"
     other.mkdir()
     m = build_model(_copy_space(other, plan_edit=lone_with_distance))
-    off = _placement(m, "Window_N3_Sash_10").open.offset
+    off = _placement(m, "Window_N3_Top_Right").open.offset
     assert math.hypot(off[0], off[1]) == pytest.approx(40.0, abs=1e-6)
 
 

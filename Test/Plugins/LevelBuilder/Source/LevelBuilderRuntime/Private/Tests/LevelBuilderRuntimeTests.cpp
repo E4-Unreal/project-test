@@ -74,10 +74,10 @@ bool FLevelBuilderMotionEvaluateTest::RunTest(const FString& Parameters)
 		SameRot(Rotate(FVector::ZeroVector, 90.f).Evaluate(Closed, 1.f).GetRotation(), FRotator(0, 0, 0)));
 
 	// 미닫이: 부품 로컬 X 30 cm, yaw 90 이면 월드 +Y 로
-	const FLevelBuilderMotion Sash = Slide(FVector(30, 0, 0));
-	TestTrue(TEXT("slide full"), Sash.Evaluate(Facing, 1.f).GetLocation().Equals(FVector(0, 30, 0), 0.01));
-	TestTrue(TEXT("slide half"), Sash.Evaluate(Facing, 0.5f).GetLocation().Equals(FVector(0, 15, 0), 0.01));
-	TestTrue(TEXT("slide keeps rotation"), SameRot(Sash.Evaluate(Facing, 1.f).GetRotation(), FRotator(0, 90, 0)));
+	const FLevelBuilderMotion SlideMotion = Slide(FVector(30, 0, 0));
+	TestTrue(TEXT("slide full"), SlideMotion.Evaluate(Facing, 1.f).GetLocation().Equals(FVector(0, 30, 0), 0.01));
+	TestTrue(TEXT("slide half"), SlideMotion.Evaluate(Facing, 0.5f).GetLocation().Equals(FVector(0, 15, 0), 0.01));
+	TestTrue(TEXT("slide keeps rotation"), SameRot(SlideMotion.Evaluate(Facing, 1.f).GetRotation(), FRotator(0, 90, 0)));
 
 	// None 은 그대로
 	FLevelBuilderMotion Fixed;

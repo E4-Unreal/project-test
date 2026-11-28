@@ -77,7 +77,7 @@ def test_floor_part_and_pivot(case):
 def test_sash_and_light_counts(case):
     model, expect = case
     assert sorted(
-        p.label for p in model.placements if p.kind == "window_sash"
+        p.label for p in model.placements if p.kind == "window_panel"
     ) == sorted(expect["sashes"])
     leds = [p for p in model.placements if p.kind == "led"]
     lights = [p for p in model.placements if p.kind == "rect_light"]
@@ -96,12 +96,27 @@ def test_sliding_sashes_staggered(case):
         assert abs(d) == pytest.approx(gap * 100, abs=1e-3)
 
 
+def _cell_at(model, p):
+    """배치 피벗이 놓인 칸(이름 파싱 없이 칸 피벗 위치로 찾음)"""
+    o = model.openings[p.ident]
+    wall = model.walls[o.wall]
+    found = []
+    for c in parts.window_cells(o):
+        if c.op == "fixed":
+            continue
+        px, py, pz = parts.sash_pivot(o, c)
+        x, y = wall.point(o.along0 + px, py)
+        if coords.to_ue(x, y, o.sill + pz) == pytest.approx(p.location, abs=1e-3):
+            found.append(c)
+    assert len(found) == 1, (p.label, found)
+    return found[0]
+
+
 def _sash_x_range(model, label: str, opened: bool) -> tuple[float, float]:
     """창짝 X 범위(m, 창틀 로컬: 개구부 시작 0). opened 면 열린 이동을 더함"""
     p = _placement(model, label)
     o = model.openings[p.ident]
-    row, col = int(label[-2]), int(label[-1])
-    cell = next(c for c in parts.window_cells(o) if (c.row, c.col) == (row, col))
+    cell = _cell_at(model, p)
     px = parts.sash_pivot(o, cell)[0]
     boxes = parts.sash_boxes(o, cell, "sash")
     x0 = px + min(b.x0 for b in boxes)
@@ -312,14 +327,14 @@ def test_two_door_sizes_do_not_collide(tmp_path):
                 o["width"] = 1.8
 
     model = build_model(_copy_space(tmp_path, plan_edit=resize_d3))
-    leaves = sorted({p.mesh for p in model.placements if p.kind == "door_leaf"})
+    leaves = sorted({p.mesh for p in model.placements if p.kind == "door_panel"})
     # 문짝 폭 = (개구부 폭 − 문틀 2×0.05)/2, 높이 = 2.1 − 0.05
     a = model.config.asset_name
     assert leaves == [
-        f"SM_{a}_DoorLeaf_750x2050_L",
-        f"SM_{a}_DoorLeaf_750x2050_R",
-        f"SM_{a}_DoorLeaf_850x2050_L",
-        f"SM_{a}_DoorLeaf_850x2050_R",
+        f"SM_{a}_DoorPanel_750x2050_Left",
+        f"SM_{a}_DoorPanel_750x2050_Right",
+        f"SM_{a}_DoorPanel_850x2050_Left",
+        f"SM_{a}_DoorPanel_850x2050_Right",
     ]
 
 
@@ -349,21 +364,21 @@ def test_survey_matches_floorplan():
 
 # --- 문·창 열림 방향 ------------------------------------------------------------------
 def test_door_open_side(case):
-    # 문짝 자유단 벡터(L 은 벽 진행 방향, R 은 반대)를 열린 자세만큼 돌린 방위. 언리얼 yaw 는 원본 반시계의 반대 부호
+    # 문짝 자유단 벡터(Left 는 문 로컬 +x, Right 는 반대)를 열린 자세만큼 돌린 방위. 언리얼 yaw 는 원본 반시계의 반대 부호
     model, expect = case
     for oid, side in expect.get("open_side", {}).items():
-        d = model.walls[model.openings[oid].wall].direction
-        for leaf, sign in (("L", 1), ("R", -1)):
-            p = _placement(model, f"Door_{oid}_Leaf{leaf}")
+        for leaf, sign in (("Left", 1), ("Right", -1)):
+            p = _placement(model, f"Door_{oid}_{leaf}")
+            d = coords.rotate((1.0, 0.0), -p.yaw)  # 문 단위 로컬 +x(원본)
             free = coords.rotate((d[0] * sign, d[1] * sign), -p.open.yaw)
-            assert motion.compass(free) == side, f"{oid} Leaf{leaf}"
+            assert motion.compass(free) == side, f"{oid} {leaf}"
 
 
 def test_d1_leaf_yaw():
-    # 계획 기준값: D1 은 LeafL −90, LeafR +90(언리얼)
+    # 계획 기준값: D1 은 Left −90, Right +90(언리얼)
     model = build_model(DT)
-    assert _placement(model, "Door_D1_LeafL").open.yaw == -90.0
-    assert _placement(model, "Door_D1_LeafR").open.yaw == 90.0
+    assert _placement(model, "Door_D1_Left").open.yaw == -90.0
+    assert _placement(model, "Door_D1_Right").open.yaw == 90.0
 
 
 def test_window_top_hung_out_side(case):
@@ -374,7 +389,7 @@ def test_window_top_hung_out_side(case):
         sashes = [
             p
             for p in model.placements
-            if p.kind == "window_sash" and p.ident == oid and p.open.roll
+            if p.kind == "window_panel" and p.ident == oid and p.open.roll
         ]
         assert sashes, oid
         for p in sashes:

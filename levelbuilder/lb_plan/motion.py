@@ -1,7 +1,8 @@
 """문 swing·창 operation → 열린 자세(언리얼 액터 회전·이동 증분).
 
 - 원본 좌표에서 벽 진행 방향의 왼쪽 법선 쪽이 swing 의 left. double-left 면 두 문짝이 그쪽으로 열림
-  (LeafL 반시계 +90°, LeafR −90°, 언리얼 yaw 는 부호 반대)
+- 문 단위 로컬 틀은 IFC 와 같음: 열리는 쪽이 로컬 +Y(double-right 는 벽 방향 + 180°, 끝점 원점).
+  그래서 swing 과 무관하게 Left(로컬 x 0 경첩)는 반시계 +90°, Right 는 −90°(언리얼 yaw 는 부호 반대)
 - 창의 바깥쪽 = 개구부가 속한 방의 윤곽 중심 반대편 벽 법선
   - 위걸이: 아래 가장자리가 바깥쪽으로 25° 기울어짐(언리얼 roll, +roll 이면 아래 가장자리가 원본 왼쪽 법선 쪽)
   - 옆열림: 경첩 반대 가장자리가 바깥쪽으로 30°
@@ -52,11 +53,12 @@ def _swing_sign(opening: Opening) -> int:
 def door_open_yaw(
     opening: Opening, side: str, defaults: OpeningDefaults | None = None
 ) -> float:
-    """문짝 L·R 의 언리얼 yaw 증분(각도는 open_angle, 없으면 기본값)"""
-    if side not in ("L", "R"):
-        raise ValueError(f"문짝 쪽 {side!r} 미지원(L|R)")
+    """문짝 Left·Right 의 언리얼 yaw 증분(문 단위 로컬 +Y 쪽으로, 각도는 open_angle, 없으면 기본값)"""
+    if side not in ("Left", "Right"):
+        raise ValueError(f"문짝 위치 {side!r} 미지원(Left|Right)")
+    _swing_sign(opening)  # swing 값 검증
     deg = opening.open_angle or (defaults or OpeningDefaults()).door_angle
-    ccw = deg * _swing_sign(opening) * (1 if side == "L" else -1)
+    ccw = deg * (1 if side == "Left" else -1)
     return -ccw
 
 

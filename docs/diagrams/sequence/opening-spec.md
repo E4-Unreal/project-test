@@ -9,7 +9,7 @@ sequenceDiagram
   participant BP as 문 BP 기본값
   participant C as 구현체(기본 컴포넌트)
   OB->>BP: 부모 클래스로 BP 생성(있으면 불러와 기존 SCS 노드 정리)
-  OB->>BP: 메시 컴포넌트 추가(Frame·LeafL·LeafR, 유리는 본체 아래)
+  OB->>BP: 메시 컴포넌트 추가(Frame·Left·Right, 유리는 본체 아래)
   OB->>BP: OpeningComponentClass 추가
   OB->>BP: 컴파일
   OB->>BP: 생성 클래스 CDO·SCS 템플릿에서 구현체 찾기(부모 CDO 제외)

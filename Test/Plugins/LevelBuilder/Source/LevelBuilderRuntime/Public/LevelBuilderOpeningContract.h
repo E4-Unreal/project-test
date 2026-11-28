@@ -1,5 +1,6 @@
 // 문·창 계약: 게임 코드와 LevelBuilder 가 함께 보는 헤더는 이것 하나다.
-// 명세 구조체는 인터페이스 함수의 인자 타입이라 같은 계약의 일부다. 필드는 추가만 하고 Version 을 올린다.
+// 명세 구조체는 인터페이스 함수의 인자 타입이라 같은 계약의 일부다.
+// 개발 단계: Version 은 1 고정, 바뀐 내용은 플러그인 README 계약 절에 날짜와 함께 적는다.
 
 #pragma once
 
@@ -15,13 +16,12 @@ enum class ELevelBuilderOpeningKind : uint8
 	Window
 };
 
-/** 부품의 역할. 동작 계산에는 쓰지 않고, 검사·게임 쪽 표시용이다 */
+/** 부품의 역할. 동작 계산에는 쓰지 않고, 검사·게임 쪽 표시용이다(Panel = 문짝·창짝) */
 UENUM(BlueprintType)
 enum class ELevelBuilderPartRole : uint8
 {
 	Frame,
-	Leaf,
-	Sash,
+	Panel,
 	Glass
 };
 

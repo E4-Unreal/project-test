@@ -121,18 +121,18 @@ bool FLevelBuilderRunnerArgsTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("drive root refused"), IsSafeOutDir(TEXT("C:/"), Error));
 	TestTrue(TEXT("normal out dir"), IsSafeOutDir(FPaths::ProjectSavedDir() / TEXT("LevelBuilderTestOut"), Error));
 	// 여닫이 시퀀스 이름: _Bench_Open_ 뒤 첫 _ 앞이 ID, 나머지가 사례(사례 이름에는 _ 가 있을 수 있다)
-	TestEqual(TEXT("leaf case id"), OpeningIdOf(TEXT("LS_DtSpace_Bench_Open_D1_LeafL")), FString(TEXT("D1")));
-	TestEqual(TEXT("leaf case"), OpeningCaseOf(TEXT("LS_DtSpace_Bench_Open_D1_LeafL")), FString(TEXT("LeafL")));
-	TestEqual(TEXT("sash case id"), OpeningIdOf(TEXT("LS_DtSpace_Bench_Open_N3_Sash_10")), FString(TEXT("N3")));
-	TestEqual(TEXT("sash case keeps its _"), OpeningCaseOf(TEXT("LS_DtSpace_Bench_Open_N3_Sash_10")), FString(TEXT("Sash_10")));
+	TestEqual(TEXT("door panel case id"), OpeningIdOf(TEXT("LS_DtSpace_Bench_Open_D1_Left")), FString(TEXT("D1")));
+	TestEqual(TEXT("door panel case"), OpeningCaseOf(TEXT("LS_DtSpace_Bench_Open_D1_Left")), FString(TEXT("Left")));
+	TestEqual(TEXT("window panel case id"), OpeningIdOf(TEXT("LS_DtSpace_Bench_Open_N3_Top_Right")), FString(TEXT("N3")));
+	TestEqual(TEXT("window panel case keeps its _"), OpeningCaseOf(TEXT("LS_DtSpace_Bench_Open_N3_Top_Right")), FString(TEXT("Top_Right")));
 	TestEqual(TEXT("all case id"), OpeningIdOf(TEXT("LS_DtSpace_Bench_Open_N1_All")), FString(TEXT("N1")));
 	TestEqual(TEXT("all case"), OpeningCaseOf(TEXT("LS_DtSpace_Bench_Open_N1_All")), FString(TEXT("All")));
 	TestEqual(TEXT("old name: id only"), OpeningIdOf(TEXT("LS_DtSpace_Bench_Open_D1")), FString(TEXT("D1")));
 	TestEqual(TEXT("old name: no case"), OpeningCaseOf(TEXT("LS_DtSpace_Bench_Open_D1")), FString());
 	TestEqual(TEXT("room sequence has no opening id"), OpeningIdOf(TEXT("LS_DtSpace_Bench_R01")), FString());
 	TestEqual(TEXT("room sequence has no case"), OpeningCaseOf(TEXT("LS_DtSpace_Bench_R01")), FString());
-	TestEqual(TEXT("leaf video"), VideoName(TEXT("LS_DtSpace_Bench_Open_D1_LeafL")), FString(TEXT("open_D1_LeafL")));
-	TestEqual(TEXT("sash video"), VideoName(TEXT("LS_DtSpace_Bench_Open_N3_Sash_10")), FString(TEXT("open_N3_Sash_10")));
+	TestEqual(TEXT("door panel video"), VideoName(TEXT("LS_DtSpace_Bench_Open_D1_Left")), FString(TEXT("open_D1_Left")));
+	TestEqual(TEXT("window panel video"), VideoName(TEXT("LS_DtSpace_Bench_Open_N3_Top_Right")), FString(TEXT("open_N3_Top_Right")));
 	TestEqual(TEXT("old opening video"), VideoName(TEXT("LS_DtSpace_Bench_Open_D1")), FString(TEXT("open_D1")));
 	TestEqual(TEXT("turn video"), VideoName(TEXT("LS_DtSpace_Bench_R01")), FString(TEXT("R01_turn")));
 	// 움직임 = max(닫힘 대 여는 중, 닫힘 대 열림): 미닫이 동시 열기는 열림이 닫힘과 비슷해 여는 중이 크다

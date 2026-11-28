@@ -92,8 +92,16 @@ uvx --with pytest-xdist --with pyyaml==6.0.3 --with psutil --with numpy --with p
   - loose: 조명과 토글 그룹(천장, 천장 장치). PLA 는 조명을 담지 못하고 액터 태그도 잃는데, 천장 숨김이 태그로 찾으므로 따로 둔다.
 - `LI_<AssetName>_Space`: `Structure/BPP_<AssetName>_Building`(PLA), 문·창 BP 인스턴스(`Door_<ID>`·`Window_<ID>`,
   폴더 `<방 폴더>/{Doors,Windows}/<ID>`), loose 액터(`Structure/Ceiling`, 방마다 `<방 폴더>/Lighting`).
-- 문은 문틀 + 문짝 L·R(피벗=경첩 축), 창은 틀(고정 유리 포함) + 여닫는 칸마다 창짝. BP 의 메시 컴포넌트 이름은 원래 배치 라벨의
-  끝(`LeafL`·`Sash_10`·`Frame_Glass`)이고, 검사·촬영은 `<Door|Window>_<ID>_<컴포넌트>` 를 라벨로 쓴다. 문짝·창짝과 그 유리는
+- 문은 문틀 + 문짝 `Left`·`Right`(피벗=경첩 축), 창은 틀(고정 유리 포함) + 여닫는 칸마다 창짝. BP 의 메시 컴포넌트 이름은 원래
+  배치 라벨의 끝(`Left`·`Top_Right`·`Frame_Glass`)이고, 검사·촬영은 `<Door|Window>_<ID>_<컴포넌트>` 를 라벨로 쓴다.
+  부품 이름은 IFC 위치(역할은 계약 `Panel`, Leaf·Sash 라는 말은 쓰지 않음):
+  - 문: 문 단위 로컬 +Y 가 열리는 쪽(IFC 와 같음). `double-left` 는 벽 방향·개구부 시작점 원점, `double-right` 는 벽 방향 + 180°·
+    끝점 원점이다. 그래서 `Left` 는 늘 열리는 쪽을 보고 왼쪽(로컬 x 0 경첩, 비전 유리 붙음)이고 메시를 두 swing 이 같이 쓴다
+    (`SM_<Asset>_DoorPanel_<w>x<h>_Left|Right`). 여는 방향은 swing 과 무관하게 `Left` 반시계, `Right` 시계(로컬 +Y 쪽).
+  - 창: 칸 위치 `<행>_<열>`. 행은 아래부터 `Bottom·Middle·Top`, 열은 실내에서 바깥을 본 `Left·Middle·Right`(바깥이 벽 오른쪽
+    법선 쪽이면 열 0 이 `Right`). 한 칸뿐인 축은 빼고 1×1 은 `Middle`, 넷 이상인 축은 `Row1…`·`Col1…`. dt-space 창은 모두
+    열 0 = `Right` 라 N1 `Bottom`, N2 `Bottom_Right`·`Bottom_Left`·`Top_Right`, N3·N4 `Top_Right`·`Top_Left` 다.
+  문짝·창짝과 그 유리는
   Movable, 상자 충돌. 문·창은 계약(`ILevelBuilderOpening`)으로 연다: 기본 구현은 BP 에 붙은 `ULevelBuilderOpeningComponent`.
 - 열림 동작·BP 클래스 설정: `floorplan.yaml` 개구부 `open_angle`·`open_to`(창)·`open_distance`·`parent`·`component`,
   `scene.yaml` `opening_defaults`·`level_builder`(규칙은 `spaces/README.md`).
@@ -192,8 +200,8 @@ uvx --with pytest-xdist --with pyyaml==6.0.3 --with psutil --with numpy --with p
   back 면 7 s(한 주기: 닫힘 1 → 여는 중 2 → 열림 1 → 닫는 중 2 → 닫힘 1 s). 시퀀스가 구동 액터(`LevelBuilderOpeningDriver`,
   TestTools 모듈, Spawnable)의 `OpenAmount` 에 키를 달고, 구동 액터가 `Space.Elem:<ID>` 태그 액터에 계약으로 전한다.
   - 사례(`lb_bench/opening.py`): 움직이는 부품(문짝·창짝)마다 한 짝만 여는 사례(구동 액터 `TargetPart`) + 둘 이상이면 동시(`All`,
-    개구부 전체). 움직이는 부품이 하나면 `All` 하나. dt-space 는 D1~D3 `LeafL`·`LeafR`·`All`, N1 `All`,
-    N2 `Sash_00`·`Sash_01`·`Sash_10`·`All`, N3·N4 `Sash_10`·`Sash_11`·`All` 로 20개. 개구부 ID 에는 `_` 를 쓸 수 없다
+    개구부 전체). 사례 이름은 부품 이름이다. 움직이는 부품이 하나면 `All` 하나. dt-space 는 D1~D3 `Left`·`Right`·`All`, N1 `All`,
+    N2 `Bottom_Left`·`Bottom_Right`·`Top_Right`·`All`, N3·N4 `Top_Left`·`Top_Right`·`All` 로 20개. 개구부 ID 에는 `_` 를 쓸 수 없다
     (실행기가 `_Bench_Open_` 뒤 첫 `_` 로 ID 와 사례를 가른다). 영상 이름은 `open_<ID>_<사례>`.
   - 판정: 카메라·전체 보임은 개구부 전체 상자(`faces[면].screen_box`), 움직임·제자리 복귀 화소 차이는 그 사례에서 움직이는 부품과
     자식 유리만 쓸고 지나가는 상자(`cases[사례].judge_box[면]`, 고정 틀·칸 제외) 안에서 잰다. 움직임은
@@ -214,7 +222,7 @@ uvx --with pytest-xdist --with pyyaml==6.0.3 --with psutil --with numpy --with p
       빛을 Lumen GI 가 닫힌 뒤 0.5 s 안에 다 되돌리지 못한 것으로 본다.
   - 사례별 실행(2026-11-29, 같은 조건, `-mode=all`, 35 분 13 초): 시퀀스 22개(여닫이 20 + 회전 2). bench 22개 모두 CSV·구간
     FPS(여닫이 구간 35.5~58.3 FPS, 대상 없음 0). record 22개 모두 영상(여닫이 17.0 s·510장, 회전 31.0 s·930장), 색 점 0,
-    40개 면 모두 전체 보임. 움직임은 20개 사례 40개 면 모두 > 10(최소 14.10 N4 `Sash_11` back, N1 은 30.97·31.75 로 통과).
+    40개 면 모두 전체 보임. 사례 이름은 그때 이름(`LeafL`·`Sash_10` …)이다. 움직임은 20개 사례 40개 면 모두 > 10(최소 14.10 N4 `Sash_11` back, N1 은 30.97·31.75 로 통과).
     미닫이 `All` 은 열림 프레임이 닫힘과 비슷하고(N3 open 11.92·back 6.79) 여는 중 프레임(41.13·24.94)으로 판정된다.
     `GameUserSettings.ini`·`DefaultEngine.ini` 해시는 실행 전후 같다. 판정 실패 3건(종료 코드 2), 모두 문 제자리 복귀다:
     - D1 `All` back 2.60, D1 `LeafL` back 2.82, D3 `LeafR` open 2.56 > 2. 첫 실행의 D1 back(2.54)과 같은 Lumen 밝기 지연으로

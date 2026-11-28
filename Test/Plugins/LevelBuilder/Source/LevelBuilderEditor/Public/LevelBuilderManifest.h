@@ -44,7 +44,7 @@ struct LEVELBUILDEREDITOR_API FOpeningPartDesc
 {
 	GENERATED_BODY()
 
-	/** 컴포넌트 이름(= 명세의 ComponentName). 원래 배치 라벨의 끝(LeafL, Sash_10, Frame_Glass) */
+	/** 컴포넌트 이름(= 명세의 ComponentName). 원래 배치 라벨의 끝(Left, Top_Right, Frame_Glass) */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LevelBuilder")
 	FName Name;
 

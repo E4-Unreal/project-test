@@ -232,20 +232,20 @@ namespace LevelBuilderContract
 		ULevelBuilderRuntimeLibrary::GetActorOpeningSpec(Actor, Got);
 		Test.TestTrue(TEXT("GetOpeningSpec returns what ApplyOpeningSpec got"), Got == Spec);
 
-		const FLevelBuilderPartSpec& Leaf = Spec.Parts[0];
-		const FLevelBuilderPartSpec& Sash = Spec.Parts[1];
+		const FLevelBuilderPartSpec& SwingPanel = Spec.Parts[0];
+		const FLevelBuilderPartSpec& SlidePanel = Spec.Parts[1];
 		const FName Unknown(TEXT("NoSuchPart"));
 		auto PartAmount = [Actor](FName Name) { return ULevelBuilderRuntimeLibrary::GetActorPartOpenAmount(Actor, Name); };
 
 		// 부품 상태는 명세를 받은 순간부터 있다(Set 전에도 0)
-		Test.TestNearlyEqual(TEXT("leaf amount before any set"), PartAmount(Leaf.ComponentName), 0.f, 0.001f);
-		Test.TestNearlyEqual(TEXT("sash amount before any set"), PartAmount(Sash.ComponentName), 0.f, 0.001f);
+		Test.TestNearlyEqual(TEXT("swing panel amount before any set"), PartAmount(SwingPanel.ComponentName), 0.f, 0.001f);
+		Test.TestNearlyEqual(TEXT("slide panel amount before any set"), PartAmount(SlidePanel.ComponentName), 0.f, 0.001f);
 		Test.TestNearlyEqual(TEXT("unknown part amount is -1"), PartAmount(Unknown), -1.f, 0.001f);
 		Test.TestNearlyEqual(TEXT("fixed part amount is 0"), PartAmount(LevelBuilderTestRig::Frame), 0.f, 0.001f);
 		auto CheckPose = [&](float Alpha, const TCHAR* What)
 		{
-			PartAt(Test, Actor, Leaf, LevelBuilderTestRig::LeafClosed(), Alpha, What);
-			PartAt(Test, Actor, Sash, LevelBuilderTestRig::SashClosed(), Alpha, What);
+			PartAt(Test, Actor, SwingPanel, LevelBuilderTestRig::SwingPanelClosed(), Alpha, What);
+			PartAt(Test, Actor, SlidePanel, LevelBuilderTestRig::SlidePanelClosed(), Alpha, What);
 		};
 
 		ULevelBuilderRuntimeLibrary::SetActorOpenAmount(Actor, 1.f, true);
@@ -273,22 +273,22 @@ namespace LevelBuilderContract
 
 		// 부품별: 한 부품만 열고, 다른 부품은 닫힌 자세 그대로
 		ULevelBuilderRuntimeLibrary::SetActorOpenAmount(Actor, 0.f, true);
-		ULevelBuilderRuntimeLibrary::SetActorPartOpenAmount(Actor, Leaf.ComponentName, 1.f, true);
-		Test.TestNearlyEqual(TEXT("part open: leaf 1"), PartAmount(Leaf.ComponentName), 1.f, 0.001f);
-		Test.TestNearlyEqual(TEXT("part open: sash 0"), PartAmount(Sash.ComponentName), 0.f, 0.001f);
+		ULevelBuilderRuntimeLibrary::SetActorPartOpenAmount(Actor, SwingPanel.ComponentName, 1.f, true);
+		Test.TestNearlyEqual(TEXT("part open: swing panel 1"), PartAmount(SwingPanel.ComponentName), 1.f, 0.001f);
+		Test.TestNearlyEqual(TEXT("part open: slide panel 0"), PartAmount(SlidePanel.ComponentName), 0.f, 0.001f);
 		Test.TestNearlyEqual(TEXT("part open: whole amount is the max"),
 			ULevelBuilderRuntimeLibrary::GetActorOpenAmount(Actor), 1.f, 0.001f);
-		PartAt(Test, Actor, Leaf, LevelBuilderTestRig::LeafClosed(), 1.f, TEXT("leaf alone open"));
-		PartAt(Test, Actor, Sash, LevelBuilderTestRig::SashClosed(), 0.f, TEXT("leaf alone open"));
+		PartAt(Test, Actor, SwingPanel, LevelBuilderTestRig::SwingPanelClosed(), 1.f, TEXT("swing panel alone open"));
+		PartAt(Test, Actor, SlidePanel, LevelBuilderTestRig::SlidePanelClosed(), 0.f, TEXT("swing panel alone open"));
 
-		ULevelBuilderRuntimeLibrary::SetActorPartOpenAmount(Actor, Sash.ComponentName, 0.5f, true);
-		Test.TestNearlyEqual(TEXT("second part: sash 0.5"), PartAmount(Sash.ComponentName), 0.5f, 0.001f);
-		Test.TestNearlyEqual(TEXT("second part: leaf kept 1"), PartAmount(Leaf.ComponentName), 1.f, 0.001f);
-		PartAt(Test, Actor, Sash, LevelBuilderTestRig::SashClosed(), 0.5f, TEXT("sash half"));
+		ULevelBuilderRuntimeLibrary::SetActorPartOpenAmount(Actor, SlidePanel.ComponentName, 0.5f, true);
+		Test.TestNearlyEqual(TEXT("second part: slide panel 0.5"), PartAmount(SlidePanel.ComponentName), 0.5f, 0.001f);
+		Test.TestNearlyEqual(TEXT("second part: swing panel kept 1"), PartAmount(SwingPanel.ComponentName), 1.f, 0.001f);
+		PartAt(Test, Actor, SlidePanel, LevelBuilderTestRig::SlidePanelClosed(), 0.5f, TEXT("slide panel half"));
 
 		ULevelBuilderRuntimeLibrary::SetActorOpenAmount(Actor, 0.25f, true);
-		Test.TestNearlyEqual(TEXT("whole set reaches leaf"), PartAmount(Leaf.ComponentName), 0.25f, 0.001f);
-		Test.TestNearlyEqual(TEXT("whole set reaches sash"), PartAmount(Sash.ComponentName), 0.25f, 0.001f);
+		Test.TestNearlyEqual(TEXT("whole set reaches swing panel"), PartAmount(SwingPanel.ComponentName), 0.25f, 0.001f);
+		Test.TestNearlyEqual(TEXT("whole set reaches slide panel"), PartAmount(SlidePanel.ComponentName), 0.25f, 0.001f);
 
 		// 모르는 부품·고정 부품 Set 은 무시(경고 문구는 구현마다 달라 판정하지 않는다)
 		Test.AddExpectedMessage(Unknown.ToString(), ELogVerbosity::Warning, EAutomationExpectedMessageFlags::Contains, -1);
@@ -297,20 +297,20 @@ namespace LevelBuilderContract
 		ULevelBuilderRuntimeLibrary::SetActorPartOpenAmount(Actor, Unknown, 1.f, true);
 		ULevelBuilderRuntimeLibrary::SetActorPartOpenAmount(Actor, LevelBuilderTestRig::Frame, 1.f, true);
 		Test.TestNearlyEqual(TEXT("ignored sets: fixed part still 0"), PartAmount(LevelBuilderTestRig::Frame), 0.f, 0.001f);
-		Test.TestNearlyEqual(TEXT("ignored sets: leaf kept"), PartAmount(Leaf.ComponentName), 0.25f, 0.001f);
+		Test.TestNearlyEqual(TEXT("ignored sets: swing panel kept"), PartAmount(SwingPanel.ComponentName), 0.25f, 0.001f);
 		CheckPose(0.25f, TEXT("after ignored part sets"));
 
 		// 부품별 보간: 그 부품만 10 s 안에 도달, 다른 부품은 그대로
 		ULevelBuilderRuntimeLibrary::SetActorOpenAmount(Actor, 0.f, true);
-		ULevelBuilderRuntimeLibrary::SetActorPartOpenAmount(Actor, Sash.ComponentName, 1.f, false);
-		for (float T = 0.f; T < MaxInterpSeconds && PartAmount(Sash.ComponentName) < 1.f - 1e-3f; T += TickSeconds)
+		ULevelBuilderRuntimeLibrary::SetActorPartOpenAmount(Actor, SlidePanel.ComponentName, 1.f, false);
+		for (float T = 0.f; T < MaxInterpSeconds && PartAmount(SlidePanel.ComponentName) < 1.f - 1e-3f; T += TickSeconds)
 		{
 			W.Tick(TickSeconds);
 		}
-		Test.TestNearlyEqual(TEXT("interpolated part open reaches 1"), PartAmount(Sash.ComponentName), 1.f, 0.001f);
-		Test.TestNearlyEqual(TEXT("interpolated part open: leaf stays 0"), PartAmount(Leaf.ComponentName), 0.f, 0.001f);
-		PartAt(Test, Actor, Sash, LevelBuilderTestRig::SashClosed(), 1.f, TEXT("sash alone interpolated"));
-		PartAt(Test, Actor, Leaf, LevelBuilderTestRig::LeafClosed(), 0.f, TEXT("sash alone interpolated"));
+		Test.TestNearlyEqual(TEXT("interpolated part open reaches 1"), PartAmount(SlidePanel.ComponentName), 1.f, 0.001f);
+		Test.TestNearlyEqual(TEXT("interpolated part open: swing panel stays 0"), PartAmount(SwingPanel.ComponentName), 0.f, 0.001f);
+		PartAt(Test, Actor, SlidePanel, LevelBuilderTestRig::SlidePanelClosed(), 1.f, TEXT("slide panel alone interpolated"));
+		PartAt(Test, Actor, SwingPanel, LevelBuilderTestRig::SwingPanelClosed(), 0.f, TEXT("slide panel alone interpolated"));
 
 		// 명세에 액터에 없는 부품이 있어도 크래시 없이 나머지가 움직인다
 		ULevelBuilderRuntimeLibrary::SetActorOpenAmount(Actor, 0.f, true);

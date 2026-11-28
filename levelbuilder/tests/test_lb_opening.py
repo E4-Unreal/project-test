@@ -143,30 +143,32 @@ def test_opening_cases_dt_space(bench_plan):
     # 움직이는 부품마다 하나 + 둘 이상이면 All(N1 은 창짝 하나라 All 하나): 20개
     cases = {oid: list(op["cases"]) for oid, op in bench_plan["openings"].items()}
     assert cases == {
-        "D1": ["LeafL", "LeafR", "All"],
-        "D2": ["LeafL", "LeafR", "All"],
-        "D3": ["LeafL", "LeafR", "All"],
+        "D1": ["Left", "Right", "All"],
+        "D2": ["Left", "Right", "All"],
+        "D3": ["Left", "Right", "All"],
         "N1": ["All"],
-        "N2": ["Sash_00", "Sash_01", "Sash_10", "All"],
-        "N3": ["Sash_10", "Sash_11", "All"],
-        "N4": ["Sash_10", "Sash_11", "All"],
+        "N2": ["Bottom_Left", "Bottom_Right", "Top_Right", "All"],
+        "N3": ["Top_Left", "Top_Right", "All"],
+        "N4": ["Top_Left", "Top_Right", "All"],
     }
     assert sum(len(c) for c in cases.values()) == 20
 
 
 def test_case_sequences_and_parts(bench_plan):
     ops = bench_plan["openings"]
-    leaf = ops["D1"]["cases"]["LeafL"]
+    leaf = ops["D1"]["cases"]["Left"]
     assert (
-        leaf["sequence"] == "/Game/Spaces/DtSpace/Bench/LS_DtSpace_Bench_Open_D1_LeafL"
+        leaf["sequence"] == "/Game/Spaces/DtSpace/Bench/LS_DtSpace_Bench_Open_D1_Left"
     )
-    assert leaf["target_part"] == "LeafL"
+    assert leaf["target_part"] == "Left"
     both = ops["D1"]["cases"]["All"]
     assert both["sequence"] == "/Game/Spaces/DtSpace/Bench/LS_DtSpace_Bench_Open_D1_All"
     assert both["target_part"] == ""  # 개구부 전체
-    assert both["parts"] == ["LeafL", "LeafR"]
-    assert ops["N3"]["cases"]["Sash_10"]["sequence"].endswith("_Bench_Open_N3_Sash_10")
-    assert ops["N1"]["cases"]["All"]["parts"] == ["Sash_00"]
+    assert both["parts"] == ["Left", "Right"]
+    assert ops["N3"]["cases"]["Top_Right"]["sequence"].endswith(
+        "_Bench_Open_N3_Top_Right"
+    )
+    assert ops["N1"]["cases"]["All"]["parts"] == ["Bottom"]
     paths = [c["sequence"] for op in ops.values() for c in op["cases"].values()]
     assert len(set(paths)) == len(paths) == 20
 
@@ -197,8 +199,8 @@ def test_judge_box_drops_fixed_frame(bench_plan):
     # D1 한 짝만 열면 판정 상자는 그 문짝 쪽 화면 절반
     d1 = bench_plan["openings"]["D1"]
     left, right = (
-        d1["cases"]["LeafL"]["judge_box"]["open"],
-        d1["cases"]["LeafR"]["judge_box"]["open"],
+        d1["cases"]["Left"]["judge_box"]["open"],
+        d1["cases"]["Right"]["judge_box"]["open"],
     )
     assert left[0] == pytest.approx(0.5, abs=1e-3) and right[2] == pytest.approx(
         0.5, abs=1e-3
@@ -210,13 +212,13 @@ def _part(name, kind="Rotate"):
 
 
 def test_opening_cases_rules():
-    one = SimpleNamespace(ident="W1", parts=[_part("Frame", "None"), _part("Sash_00")])
-    assert opening.opening_cases(one) == {"All": ["Sash_00"]}
+    one = SimpleNamespace(ident="W1", parts=[_part("Frame", "None"), _part("Bottom")])
+    assert opening.opening_cases(one) == {"All": ["Bottom"]}
     fixed = SimpleNamespace(ident="W2", parts=[_part("Frame", "None")])
     assert opening.opening_cases(fixed) == {}
     with pytest.raises(ValueError, match="'_' 사용 불가"):
-        opening.opening_cases(SimpleNamespace(ident="D_1", parts=[_part("LeafL")]))
+        opening.opening_cases(SimpleNamespace(ident="D_1", parts=[_part("Left")]))
     with pytest.raises(ValueError, match="사용 불가"):
         opening.opening_cases(
-            SimpleNamespace(ident="D9", parts=[_part("Leaf-L"), _part("LeafR")])
+            SimpleNamespace(ident="D9", parts=[_part("Left-1"), _part("Right")])
         )
