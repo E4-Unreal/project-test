@@ -21,7 +21,9 @@
 ### sequence/
 
 - [sequence/new-space.md](sequence/new-space.md): 새 공간 하나를 옮기는 순서 (역할별)
+- [sequence/bench.md](sequence/bench.md): 공간 하나 벤치 실행 (시퀀스)
 
 ### class/
 
 - [class/spacekit.md](class/spacekit.md): spacekit 모델 (클래스)
+- [class/benchkit.md](class/benchkit.md): benchkit 벤치 (클래스)
