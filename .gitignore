@@ -94,3 +94,6 @@ levelbuilder/.pylib/
 
 # 성능 비교용 벤치 시퀀스·맵(lb bench 가 매번 다시 만듦)
 Test/Content/Spaces/*/Bench/
+
+# LevelBuilder 에디터 테스트 임시 경로(테스트가 시작·끝에 지움)
+Test/Content/__LevelBuilderTest/

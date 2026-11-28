@@ -19,6 +19,18 @@
 | ULevelBuilderOpeningComponent | 컴포넌트 | LevelBuilderRuntime | 계약의 기본 구현. 부모 클래스를 바꾸지 않고 어떤 액터에도 붙인다(사용자 결정: 내장 액터 클래스 대신 컴포넌트) | - | T3 | - |
 | ALevelBuilderTestDoubleOpening | 액터 | LevelBuilderTestTools | 테스트 대역: 액터가 직접 구현한 경우. UCLASS 라 `#if WITH_DEV_AUTOMATION_TESTS` 로 감쌀 수 없어 DeveloperTool 모듈에 둔다(출시 빌드 제외) | - | T3 | - |
 | FLevelBuilderTestWorld | 구조체 | LevelBuilderTestTools | 맵 없는 테스트 게임 월드(BeginPlay·틱). 런타임·에디터·계약 테스트가 함께 쓴다 | - | T3 | - |
+| UOpeningBlueprintBuilder | UObject | LevelBuilderEditor | 상태를 가진 빌더(빌드 한 번에 객체 하나). 단계는 protected virtual 이라 게임이 상속해 바꾼다. 나중의 에디터 화면이 만들어 부르도록 Blueprintable | - | T4 | - |
+| ULevelBuilder | UObject | LevelBuilderEditor | 레벨 빌더(임포트 → 건물 원본 레벨 → PLA → 문·창 BP → 공간 레벨). 문·창은 UOpeningBlueprintBuilder 에 맡긴다 | - | T4 | - |
+| ULevelBuilderSettings | UObject | LevelBuilderEditor | 프로젝트 설정(UDeveloperSettings): 문·창 부모 클래스와 구현 컴포넌트 기본값 | - | T4 | - |
+| FLevelBuilderManifest | 구조체 | LevelBuilderEditor | 조립 명세(JSON). 값으로 읽고 검증한다. 런타임 로딩 때 런타임 모듈로 옮길 수 있게 엔진 타입만 쓴다 | - | T4 | - |
+| FLevelBuilderMeshDesc | 구조체 | LevelBuilderEditor | 명세의 메시(FBX 또는 기존 에셋, Nanite·충돌·재질 칸) | - | T4 | - |
+| FOpeningPartDesc | 구조체 | LevelBuilderEditor | 문·창 BP 의 부품 메시 컴포넌트 | - | T4 | - |
+| FOpeningBlueprintDesc | 구조체 | LevelBuilderEditor | 문·창 BP 설명(부모·컴포넌트 클래스, 명세, 부품) | - | T4 | - |
+| FLevelBuilderPlacement | 구조체 | LevelBuilderEditor | 레벨에 놓는 메시·조명 하나(Packed·Loose) | - | T4 | - |
+| FLevelBuilderOpeningPlacement | 구조체 | LevelBuilderEditor | 문·창 BP 를 놓는 자리 | - | T4 | - |
+| FLevelBuilderResult | 구조체 | LevelBuilderEditor | 빌드 결과(성공, 단계별 수, 경고·오류 문구). Python 이 그대로 읽는다 | - | T4 | - |
+| FLevelBuilderMeshImporter | 구조체 | LevelBuilderEditor | 두 빌더가 함께 쓰는 메시 임포터(내부용, Private). 상태 없는 정적 함수 묶음 | - | T4 | - |
+| FLevelBuilderRootGuard | 구조체 | LevelBuilderEditor | 빌드 동안 빌더 객체를 GC 에서 지키는 범위 객체(내부용, Private). 맵을 새로 열 때 도는 GC 대비 | - | T4 | - |
 
 ## 대안 비교
 
@@ -35,3 +47,4 @@
 ## 변경 이력
 
 - 2026-11-28 처음 작성: T3(런타임 계약·기본 컴포넌트·TestTools 대역)
+- 2026-11-28 T4: 에디터 모듈(명세·설정·BP 빌더·레벨 빌더)

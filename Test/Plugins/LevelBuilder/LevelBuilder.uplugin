@@ -16,6 +16,11 @@
 			"LoadingPhase": "Default"
 		},
 		{
+			"Name": "LevelBuilderEditor",
+			"Type": "Editor",
+			"LoadingPhase": "Default"
+		},
+		{
 			"Name": "LevelBuilderTestTools",
 			"Type": "DeveloperTool",
 			"LoadingPhase": "Default"
