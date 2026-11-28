@@ -6,17 +6,18 @@
   - 위걸이: 아래 가장자리가 바깥쪽으로 25° 기울어짐(언리얼 roll, +roll 이면 아래 가장자리가 원본 왼쪽 법선 쪽)
   - 옆열림: 경첩 반대 가장자리가 바깥쪽으로 30°
   - 미닫이: 맞닿는 쪽으로 칸 폭 절반 이동
+  - 각도 기본값은 scene.yaml opening_defaults, 개구부별 open_angle·open_to(창)·open_distance(미닫이)로 덮음
+- to_contract: 언리얼 계약(FLevelBuilderMotion: 부품 로컬 축·각도, 로컬 이동) 형식으로 바꿈
 """
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 
 from .floorplan import Opening, Room, Wall
+from .scene import OpeningDefaults
 
-DOOR_OPEN_DEG = 90.0
-TOP_HUNG_DEG = 25.0
-SIDE_HUNG_DEG = 30.0
 COMPASS = {(0, 1): "north", (0, -1): "south", (1, 0): "east", (-1, 0): "west"}
 
 
@@ -47,11 +48,14 @@ def _swing_sign(opening: Opening) -> int:
     )
 
 
-def door_open_yaw(opening: Opening, side: str) -> float:
-    """문짝 L·R 의 언리얼 yaw 증분"""
+def door_open_yaw(
+    opening: Opening, side: str, defaults: OpeningDefaults | None = None
+) -> float:
+    """문짝 L·R 의 언리얼 yaw 증분(각도는 open_angle, 없으면 기본값)"""
     if side not in ("L", "R"):
         raise ValueError(f"문짝 쪽 {side!r} 미지원(L|R)")
-    ccw = DOOR_OPEN_DEG * _swing_sign(opening) * (1 if side == "L" else -1)
+    deg = opening.open_angle or (defaults or OpeningDefaults()).door_angle
+    ccw = deg * _swing_sign(opening) * (1 if side == "L" else -1)
     return -ccw
 
 
@@ -73,31 +77,84 @@ def outward_sign(wall: Wall, room: Room) -> int:
     return -1 if inside > 0 else 1
 
 
-def window_out_side(wall: Wall, room: Room) -> str:
-    """창이 열려 나가는 방위(방 바깥쪽)"""
+def window_open_sign(opening: Opening, wall: Wall, room: Room) -> int:
+    """창이 열려 나가는 쪽이 벽 왼쪽 법선 쪽이면 +1(open_to 기본 outside)"""
+    out = outward_sign(wall, room)
+    return -out if opening.open_to == "inside" else out
+
+
+def window_out_side(wall: Wall, room: Room, opening: Opening | None = None) -> str:
+    """창이 열려 나가는 방위(기본 방 바깥쪽, open_to: inside 면 안쪽)"""
     nx, ny = wall.left_normal
-    s = outward_sign(wall, room)
+    s = window_open_sign(opening, wall, room) if opening else outward_sign(wall, room)
     return compass((nx * s, ny * s))
 
 
-def sash_open(opening: Opening, cell, wall: Wall, room: Room) -> Motion:
+def sash_open(
+    opening: Opening,
+    cell,
+    wall: Wall,
+    room: Room,
+    defaults: OpeningDefaults | None = None,
+) -> Motion:
     """창짝 열린 자세(cell: parts.Cell)"""
-    out = outward_sign(wall, room)
+    d = defaults or OpeningDefaults()
+    out = window_open_sign(opening, wall, room)
     if cell.op == "top-hung":
-        return Motion(roll=TOP_HUNG_DEG * out)
+        return Motion(roll=(opening.open_angle or d.top_hung_angle) * out)
     if cell.op in ("side-hung-start", "side-hung-end"):
         # start: 창짝이 경첩에서 +x 로 펼침 → 반시계 회전이 왼쪽 법선 쪽. end 는 반대
         spread = 1 if cell.op == "side-hung-start" else -1
-        ccw = SIDE_HUNG_DEG * out * spread
+        ccw = (opening.open_angle or d.side_hung_angle) * out * spread
         return Motion(yaw=-ccw)
     if cell.op == "sliding":
         cols = opening.operation[cell.row]
         toward = (
             1 if cell.col + 1 < len(cols) and cols[cell.col + 1] == "sliding" else -1
         )
-        shift = (cell.x1 - cell.x0) / 2 * toward
+        distance = opening.open_distance or (cell.x1 - cell.x0) / 2
+        shift = distance * toward
         dx, dy = wall.direction
         return Motion(
             offset=(round(dx * shift * 100, 4), round(-dy * shift * 100, 4), 0.0)
         )
     raise ValueError(f"창 {opening.ident} 개폐 방식 {cell.op!r} 열린 자세 없음")
+
+
+def to_contract(motion: Motion | None, part_yaw: float) -> dict:
+    """열린 자세 증분 → 언리얼 계약 동작(FLevelBuilderMotion, JSON 키 그대로).
+
+    - yaw Δ: 부품 로컬 Z 축 +Δ(FRotator yaw +θ = FQuat(Z, +θ))
+    - roll Δ: 부품 로컬 X 축 −Δ(FRotator roll +θ = FQuat(X, −θ)). 부품이 yaw 만 돈 상태라 로컬 X 다
+    - offset(월드 cm): 부품 yaw 를 되돌려 로컬 이동으로
+    """
+    if motion is None or motion == Motion():
+        return {"Type": "None"}
+    moved = [bool(motion.yaw), bool(motion.roll), any(motion.offset)]
+    if sum(moved) != 1:
+        raise ValueError(
+            f"열린 자세 {motion} 변환 불가: 회전 한 축 또는 이동 하나만 지원"
+        )
+    if motion.yaw:
+        return _rotate((0.0, 0.0, 1.0), motion.yaw)
+    if motion.roll:
+        return _rotate((1.0, 0.0, 0.0), -motion.roll)
+    a = math.radians(-part_yaw)
+    dx, dy, dz = motion.offset
+    local = (
+        round(dx * math.cos(a) - dy * math.sin(a), 4),
+        round(dx * math.sin(a) + dy * math.cos(a), 4),
+        round(dz, 4),
+    )
+    return {
+        "Type": "Slide",
+        "OpenOffsetCm": {"X": local[0] + 0.0, "Y": local[1] + 0.0, "Z": local[2] + 0.0},
+    }
+
+
+def _rotate(axis: tuple[float, float, float], deg: float) -> dict:
+    return {
+        "Type": "Rotate",
+        "Axis": {"X": axis[0], "Y": axis[1], "Z": axis[2]},
+        "OpenAngleDeg": round(deg, 4),
+    }

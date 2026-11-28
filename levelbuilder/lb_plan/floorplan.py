@@ -80,6 +80,11 @@ class Opening:
     operation: tuple[tuple[str, ...], ...]
     room: str
     swing: str = ""
+    open_angle: float | None = None  # 도, 없으면 scene opening_defaults
+    open_to: str = ""  # 창만: inside | outside(기본 바깥)
+    open_distance: float | None = None  # m, 미닫이 이동(기본 칸 폭 절반)
+    parent: str = ""  # 문·창 BP 부모 클래스(언리얼 경로), 없으면 scene level_builder
+    component: str = ""  # 계약 구현 컴포넌트 클래스, 없으면 scene level_builder
 
     @property
     def along1(self) -> float:
@@ -275,6 +280,7 @@ def build_openings(
             raise ValueError(
                 f"개구부 {o['id']} type 읽기 실패: {o['type']!r}(door|window)"
             )
+        motion = _opening_motion(o)
         out[o["id"]] = Opening(
             ident=o["id"],
             kind=o["type"],
@@ -288,5 +294,43 @@ def build_openings(
             operation=op,
             room=_assign_room(o["id"], wall, center, rooms, boundary, opening_rooms),
             swing=swing,
+            parent=str(o.get("parent") or ""),
+            component=str(o.get("component") or ""),
+            **motion,
         )
+    return out
+
+
+OPEN_TO = ("inside", "outside")
+
+
+def _opening_motion(o: dict) -> dict:
+    """개구부 동작 설정(open_angle·open_to·open_distance) 검증"""
+    ident, kind = o["id"], o["type"]
+    out: dict = {}
+    if "open_angle" in o:
+        a = float(o["open_angle"])
+        if not 0.0 < a <= 180.0:
+            raise ValueError(
+                f"개구부 {ident} open_angle {a} 범위 밖: 0 보다 크고 180 이하(도)로 지정"
+            )
+        out["open_angle"] = a
+    if "open_to" in o:
+        if kind == "door":
+            raise ValueError(
+                f"문 {ident} open_to 지정 불가: 문의 여는 방향은 swing(double-left|double-right)으로 정함"
+            )
+        to = str(o["open_to"])
+        if to not in OPEN_TO:
+            raise ValueError(
+                f"창 {ident} open_to {to!r} 읽기 실패: inside|outside 중 하나"
+            )
+        out["open_to"] = to
+    if "open_distance" in o:
+        d = float(o["open_distance"])
+        if d <= 0.0:
+            raise ValueError(
+                f"개구부 {ident} open_distance {d} 범위 밖: 0 보다 큰 m 로 지정"
+            )
+        out["open_distance"] = d
     return out

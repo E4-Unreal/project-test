@@ -3,6 +3,8 @@
 - 없으면 기본값: 방 폴더 <방 id>_<도면 name>, 조명 없음, 외벽 없음, 환경 해 10000 lux·실내 EV100 9.5,
   촬영은 방마다 자동 시점 + 위 시점(천장 숨김) + 열림 미리보기
 - captures.hide: 그 시점에서 숨길 토글 그룹 목록(lb_plan/groups.py), 모르는 그룹은 오류
+- opening_defaults: 열림 각도 기본값(도). 문 90, 위걸이 25, 옆열림 30. 개구부별 값은 floorplan.yaml open_angle
+- level_builder: 문·창 BP 의 부모 클래스·구현 컴포넌트(언리얼 클래스 경로). 비면 플러그인 설정. 개구부별 parent·component
 """
 
 from __future__ import annotations
@@ -31,7 +33,14 @@ _TOP_KEYS = {
     "environment",
     "captures",
     "bench",  # 벤치 설정: 원문 dict 그대로 넘기고 검증은 lb_bench.config
+    "opening_defaults",
+    "level_builder",
 }
+_OPENING_DEFAULT_KEYS = {"door_angle", "top_hung_angle", "side_hung_angle"}
+_LEVEL_BUILDER_KEYS = {"door_parent", "window_parent", "opening_component"}
+DOOR_OPEN_DEG = 90.0
+TOP_HUNG_DEG = 25.0
+SIDE_HUNG_DEG = 30.0
 _CAPTURE_KEYS = {"name", "kind", "eye", "at", "fov", "ev100", "open", "hide"}
 
 
@@ -56,6 +65,34 @@ class RoomConfig:
 
 
 @dataclass(frozen=True)
+class OpeningDefaults:
+    """열림 각도 기본값(도). 0 보다 크고 180 이하"""
+
+    door_angle: float = DOOR_OPEN_DEG
+    top_hung_angle: float = TOP_HUNG_DEG
+    side_hung_angle: float = SIDE_HUNG_DEG
+
+
+@dataclass(frozen=True)
+class LevelBuilderClasses:
+    """문·창 BP 클래스 설정(언리얼 클래스 경로, 빈 문자열이면 플러그인 설정)"""
+
+    door_parent: str = ""
+    window_parent: str = ""
+    opening_component: str = ""
+
+
+def check_angle(value, what: str) -> float:
+    """열림 각도 검증: 0 < 각도 ≤ 180"""
+    a = float(value)
+    if not 0.0 < a <= 180.0:
+        raise ValueError(
+            f"{what} {a} 범위 밖: 0 보다 크고 180 이하로 지정(방향은 swing·open_to 로 정함)"
+        )
+    return a
+
+
+@dataclass(frozen=True)
 class SceneConfig:
     """scene.yaml 내용(없으면 기본값)"""
 
@@ -72,6 +109,8 @@ class SceneConfig:
     bench: dict = field(
         default_factory=dict
     )  # scene.yaml bench: 원문(검증은 lb_bench.config)
+    opening_defaults: OpeningDefaults = field(default_factory=OpeningDefaults)
+    level_builder: LevelBuilderClasses = field(default_factory=LevelBuilderClasses)
 
     @staticmethod
     def load(space_dir: Path) -> SceneConfig:
@@ -167,6 +206,34 @@ def parse_scene(space_id: str, doc: dict, src: str = "scene.yaml") -> SceneConfi
         indoor_ev100=float(env.get("indoor_ev100", INDOOR_EV100)),
         captures=captures,
         bench=_bench(doc.get("bench"), src),
+        opening_defaults=_opening_defaults(doc.get("opening_defaults"), src),
+        level_builder=_level_builder(doc.get("level_builder"), src),
+    )
+
+
+def _opening_defaults(value, src: str) -> OpeningDefaults:
+    if value is None:
+        return OpeningDefaults()
+    if not isinstance(value, dict):
+        raise TypeError(f"scene 읽기 실패: opening_defaults 는 매핑 ({src})")
+    _unknown(value, _OPENING_DEFAULT_KEYS, "opening_defaults", src)
+    base = OpeningDefaults()
+    return OpeningDefaults(
+        **{
+            k: check_angle(value.get(k, getattr(base, k)), f"opening_defaults.{k}")
+            for k in sorted(_OPENING_DEFAULT_KEYS)
+        }
+    )
+
+
+def _level_builder(value, src: str) -> LevelBuilderClasses:
+    if value is None:
+        return LevelBuilderClasses()
+    if not isinstance(value, dict):
+        raise TypeError(f"scene 읽기 실패: level_builder 는 매핑 ({src})")
+    _unknown(value, _LEVEL_BUILDER_KEYS, "level_builder", src)
+    return LevelBuilderClasses(
+        **{k: str(value.get(k) or "") for k in sorted(_LEVEL_BUILDER_KEYS)}
     )
 
 

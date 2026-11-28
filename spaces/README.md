@@ -39,10 +39,16 @@ spaces/<id>/
    - 기록에 없는 값은 요소의 `assumed: [<키>]` 에 적는다. 어느 값이 실측이고 어느 값이 추정인지가 파일에 남아야 한다.
    - 해석 규칙: 개구부 `offset` 은 벽 `from` 에서 개구부 중심까지, 창 `panels.rows` 는 아래→위, `cols` 는 벽 `from`→`to`.
      문 `swing` 은 `double-left|double-right`(벽 진행 방향 왼쪽 법선 쪽으로 열림)만 지원한다. 방 윤곽은 축 정렬 직사각형만 된다.
+   - 개구부 동작(선택): `open_angle`(도, 0 초과 180 이하, 없으면 scene `opening_defaults`), `open_to`(창만 `inside|outside`,
+     기본 바깥. 문은 `swing` 이 방향을 정해 `open_to` 를 쓰면 오류), `open_distance`(미닫이 이동 m, 기본 칸 폭 절반).
+   - 문·창 BP 클래스(선택): `parent`(Actor 자식 클래스 경로), `component`(계약 구현 컴포넌트 클래스 경로). scene `level_builder` 를 덮는다.
 3. **설정(`scene.yaml`)**
    - 없는 키는 기본값을 쓴다(`levelbuilder/lb_plan/scene.py`): 방 폴더 `<방 id>_<도면 name>`, 외벽 없음, 조명 없음,
      해 10000 lux·실내 EV100 9.5, 방마다 자동 시점 + 위 시점 + 열림 미리보기.
    - 두 방 사이 벽(칸막이)의 문·창은 `opening_rooms` 로 소속을 정한다. 빠지면 생성이 오류로 멈춘다.
+   - 열림 각도 기본값 `opening_defaults`(선택): `door_angle`(90), `top_hung_angle`(25), `side_hung_angle`(30), 단위 도.
+   - 문·창 BP 클래스 `level_builder`(선택): `door_parent`·`window_parent`(Actor 자식), `opening_component`(계약 구현 컴포넌트).
+     비면 LevelBuilder 플러그인 설정(프로젝트 설정 > Plugins > Level Builder)을 쓴다.
    - 사진에서 추정한 값(조명 크기·밝기 등)은 `assumed` 에 적는다.
    - 촬영 시점 `captures[]`: `name`, `kind`(`view`|`top`), `eye`·`at`(view, 원본 좌표 m), `fov`, `ev100`, `open`(문·창 연 자세),
      `hide`(그 시점에서 숨길 토글 그룹 목록: `ceiling`, `ceiling_devices`, 모르는 그룹은 오류). 위 시점은 보통

@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
+import math
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
@@ -19,13 +22,22 @@ from .floorplan import (
     read_rooms,
 )
 from .groups import CEILING, groups_for
-from .motion import Motion, door_open_yaw, sash_open
+from .motion import Motion, door_open_yaw, sash_open, to_contract
 from .scene import Capture, SceneConfig
 
 AUTO_EYE_INSET = 0.4  # 자동 시점: 윤곽 모서리 안쪽 거리(m)
 AUTO_EYE_Z = 1.7
 AUTO_AT_Z = 0.9
 AUTO_OPEN_BACK = 2.5  # 열림 미리보기: 문 중심에서 방 안쪽으로 물러난 거리(m)
+PACKED, UNIT, LOOSE = "packed", "unit", "loose"
+OPENING_KINDS = {"door_frame", "door_leaf", "window_frame", "window_sash"}
+ROLES = {
+    "door_frame": "Frame",
+    "window_frame": "Frame",
+    "door_leaf": "Leaf",
+    "window_sash": "Sash",
+}
+BP_HASH_LEN = 6
 
 
 @dataclass(frozen=True)
@@ -46,6 +58,37 @@ class Placement:
     groups: tuple[
         str, ...
     ] = ()  # 토글 그룹(lb_plan/groups.py), 붙은 유리는 본체 것을 물려받음
+    bundle: str = PACKED  # packed(PLA) · unit(문·창 BP) · loose(PLA 밖 액터)
+
+
+@dataclass(frozen=True)
+class UnitPart:
+    """문·창 BP 의 부품 메시 컴포넌트 하나. 위치·yaw 는 부모(BP 루트 또는 부모 부품) 기준 언리얼 cm·도"""
+
+    name: str  # 컴포넌트 이름 = 원래 배치 라벨의 끝(LeafL, Sash_10, Frame_Glass)
+    label: str  # 원래 배치 라벨(<Door|Window>_<ID>_<name>)
+    mesh: str
+    location: tuple[float, float, float]
+    yaw: float
+    parent: str  # 부모 부품 이름, "" 이면 BP 루트
+    movable: bool
+    role: str  # Frame | Leaf | Sash | Glass
+    motion: dict  # 언리얼 계약 동작(motion.to_contract)
+
+
+@dataclass(frozen=True)
+class Unit:
+    """열리는 칸이 있는 개구부 하나 = 문·창 BP 인스턴스. 위치·yaw 는 틀 원점(언리얼)"""
+
+    ident: str
+    kind: str  # door | window
+    blueprint: str  # BP 이름(같은 내용이면 공유)
+    location: tuple[float, float, float]
+    yaw: float
+    folder: str
+    parts: tuple[UnitPart, ...]
+    parent_class: str  # 빈 문자열이면 플러그인 설정
+    component_class: str
 
 
 @dataclass(frozen=True)
@@ -64,6 +107,7 @@ class SpaceModel:
     columns: dict[str, tuple[float, float, float, float, float]] = field(
         default_factory=dict
     )
+    units: dict[str, Unit] = field(default_factory=dict)  # 개구부 id → 문·창 BP 단위
 
 
 def _add_part(parts: dict[str, P.PartMesh], part: P.PartMesh) -> None:
@@ -292,7 +336,7 @@ def build_model(space_dir: Path) -> SpaceModel:
                 _add_part(parts, P.PartMesh(lname, "door_leaf", boxes, "box"))
                 loc = _place(origin, a, (hinge_x, 0, 0))
                 label = f"Door_{o.ident}_Leaf{side}"
-                pose = Motion(yaw=door_open_yaw(o, side))
+                pose = Motion(yaw=door_open_yaw(o, side, config.opening_defaults))
                 put(
                     label, o.ident, "door_leaf", lname, loc, a, folder, True, None, pose
                 )
@@ -319,7 +363,7 @@ def build_model(space_dir: Path) -> SpaceModel:
                 _add_part(parts, P.PartMesh(sname, "window_sash", boxes, "box"))
                 loc = _place(origin, a, P.sash_pivot(o, cell))
                 label = f"Window_{o.ident}_Sash_{cell.row}{cell.col}"
-                pose = sash_open(o, cell, wall, rooms[o.room])
+                pose = sash_open(o, cell, wall, rooms[o.room], config.opening_defaults)
                 put(
                     label,
                     o.ident,
@@ -379,13 +423,142 @@ def build_model(space_dir: Path) -> SpaceModel:
     labels = [p.label for p in placements]
     if len(labels) != len(set(labels)):
         raise ValueError("배치 라벨 중복")
+    placements = assign_bundles(placements)
+    units = build_units(placements, openings, config)
     captures = (
         config.captures
         if config.captures is not None
         else auto_captures(rooms, walls, openings, columns)
     )
     model = SpaceModel(
-        parts, placements, walls, openings, rooms, config, folders, captures, columns
+        parts,
+        placements,
+        walls,
+        openings,
+        rooms,
+        config,
+        folders,
+        captures,
+        columns,
+        units,
     )
     check_captures(model)  # 카메라 눈 둘레에 벽·기둥이 있으면 돌릴 때 너머가 보임
     return model
+
+
+def _unit_owner(p: Placement, by_label: dict[str, Placement]) -> Placement | None:
+    """문·창 부품이면 그 부품(유리는 붙은 본체), 아니면 None"""
+    if p.kind in OPENING_KINDS:
+        return p
+    if (
+        p.kind == "glass"
+        and p.attach_to
+        and by_label[p.attach_to].kind in OPENING_KINDS
+    ):
+        return by_label[p.attach_to]
+    return None
+
+
+def assign_bundles(placements: list[Placement]) -> list[Placement]:
+    """묶음 정하기: 열리는 칸이 있는 개구부 전체는 unit, 조명·토글 그룹은 loose, 나머지 고정 메시는 packed"""
+    by_label = {p.label: p for p in placements}
+    moving = {p.ident for p in placements if p.movable and p.kind in OPENING_KINDS}
+    out = []
+    for p in placements:
+        owner = _unit_owner(p, by_label)
+        if owner is not None and owner.ident in moving:
+            bundle = UNIT
+        elif p.kind == "rect_light" or p.groups:
+            bundle = LOOSE
+        else:
+            bundle = PACKED
+        out.append(replace(p, bundle=bundle))
+    return out
+
+
+def _relative(
+    origin: Placement, p: Placement
+) -> tuple[tuple[float, float, float], float]:
+    """틀 원점 기준 상대 위치(cm)·yaw(도)"""
+    a = math.radians(-origin.yaw)
+    dx, dy = p.location[0] - origin.location[0], p.location[1] - origin.location[1]
+    loc = (
+        round(dx * math.cos(a) - dy * math.sin(a), 4) + 0.0,
+        round(dx * math.sin(a) + dy * math.cos(a), 4) + 0.0,
+        round(p.location[2] - origin.location[2], 4) + 0.0,
+    )
+    return loc, round(p.yaw - origin.yaw, 4) + 0.0
+
+
+def blueprint_name(
+    asset: str, opening: Opening, unit_parts, parent: str, component: str
+) -> str:
+    """BP 이름: BP_<Asset>_<Door|Window>_<W>x<H>_<해시 6자>.
+
+    해시는 BP 내용을 정하는 모든 것(부품 메시·상대 변환·동작·부모 부품·mobility, 부모 클래스, 구현 컴포넌트)
+    """
+    content = {
+        "parts": [
+            [u.name, u.mesh, u.location, u.yaw, u.parent, u.movable, u.motion]
+            for u in unit_parts
+        ],
+        "parent": parent,
+        "component": component,
+    }
+    text = json.dumps(content, sort_keys=True, ensure_ascii=False)
+    digest = hashlib.sha256(text.encode("utf-8")).hexdigest()[:BP_HASH_LEN]
+    kind = "Door" if opening.kind == "door" else "Window"
+    w, h = round(opening.width * 100), round(opening.height * 100)
+    return f"BP_{asset}_{kind}_{w}x{h}_{digest}"
+
+
+def build_units(
+    placements: list[Placement], openings: dict[str, Opening], config: SceneConfig
+) -> dict[str, Unit]:
+    """unit 묶음 배치 → 개구부별 문·창 BP 단위(부품 상대 변환과 계약 동작)"""
+    by_label = {p.label: p for p in placements}
+    out = {}
+    for oid in sorted({p.ident for p in placements if p.bundle == UNIT}):
+        o = openings[oid]
+        members = [p for p in placements if p.bundle == UNIT and p.ident == oid]
+        frame = next(p for p in members if p.kind in ("door_frame", "window_frame"))
+        prefix = ("Door_" if o.kind == "door" else "Window_") + oid + "_"
+        parts = []
+        for p in members:
+            if not p.label.startswith(prefix):
+                raise ValueError(
+                    f"개구부 {oid} 부품 라벨 {p.label} 이 {prefix} 로 시작하지 않음"
+                )
+            name = p.label[len(prefix) :]
+            if p.attach_to:
+                body = by_label[p.attach_to]
+                loc, yaw, parent = (0.0, 0.0, 0.0), 0.0, body.label[len(prefix) :]
+                movable, role = body.movable, "Glass"
+            else:
+                (loc, yaw), parent = _relative(frame, p), ""
+                movable, role = p.movable, ROLES[p.kind]
+            motion = to_contract(p.open, p.yaw) if p.open else {"Type": "None"}
+            parts.append(
+                UnitPart(name, p.label, p.mesh, loc, yaw, parent, movable, role, motion)
+            )
+        # 부모 부품이 먼저 오게(유리는 본체 뒤)
+        parts.sort(key=lambda u: (u.parent != "", u.label))
+        classes = config.level_builder
+        default_parent = (
+            classes.door_parent if o.kind == "door" else classes.window_parent
+        )
+        parent_class = o.parent or default_parent
+        component = o.component or classes.opening_component
+        bp = blueprint_name(config.asset_name, o, parts, parent_class, component)
+        out[oid] = Unit(
+            oid,
+            o.kind,
+            bp,
+            frame.location,
+            frame.yaw,
+            frame.folder,
+            tuple(parts),
+            parent_class,
+            component,
+        )
+    return out
