@@ -33,6 +33,10 @@
 		{
 			"Name": "AutomatedPerfTesting",
 			"Enabled": true
+		},
+		{
+			"Name": "LevelBuilder",
+			"Enabled": true
 		}
 	]
 }

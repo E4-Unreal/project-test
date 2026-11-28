@@ -1,0 +1,37 @@
+# LevelBuilder 인터페이스 설계
+
+## 입력
+
+- 계획: 렌더 설정 확정 + LevelBuilder 플러그인(2026-11-28 승인, 인계 파일 `test-levelbuilder-20261128-225601.md`)
+- 규칙 명세: 없음. 계약은 `Test/Plugins/LevelBuilder/Source/LevelBuilderRuntime/Public/LevelBuilderOpeningContract.h` 의 주석과
+  계약 검사(`LevelBuilder.Contract.*`)가 대신한다.
+- 작업: 계획의 커밋 단위. T3 런타임·TestTools, T4 에디터 빌더, T7 여닫이 구동 액터, T8 테스트 실행기.
+
+## 결정
+
+| 타입 | 종류 | 모듈 | 이유 | 구현체 수 | 대상 작업 | 규칙 ID |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| ILevelBuilderOpening | 인터페이스 | LevelBuilderRuntime | 부모가 게임마다 다른 문·창 클래스가 같은 계약을 따라야 하고, 플러그인 자체 테스트는 게임 구현을 모르고 이 계약으로만 연다. 블루프린트 구현도 받는다. 구현체: 내장 컴포넌트, 테스트 대역, 게임 구현 | 3 | T3 | - |
+| FLevelBuilderOpeningSpec | 구조체 | LevelBuilderRuntime | 인터페이스 인자 타입이라 계약의 일부. 값으로 비교·저장하고 BP 기본값에 남는다 | - | T3 | - |
+| FLevelBuilderPartSpec | 구조체 | LevelBuilderRuntime | 명세의 부품 하나(이름으로 컴포넌트를 찾는다) | - | T3 | - |
+| FLevelBuilderMotion | 구조체 | LevelBuilderRuntime | 열림 동작 계산은 결정적이라 Actor 밖 순수 계산(Evaluate)으로 두고 월드 없이 테스트한다 | - | T3 | - |
+| ULevelBuilderRuntimeLibrary | UObject | LevelBuilderRuntime | 상태 없는 도우미(함수 라이브러리). 액터만 알면 구현체를 찾아 Execute_ 로 부른다(Python·시퀀서·테스트) | - | T3 | - |
+| ULevelBuilderOpeningComponent | 컴포넌트 | LevelBuilderRuntime | 계약의 기본 구현. 부모 클래스를 바꾸지 않고 어떤 액터에도 붙인다(사용자 결정: 내장 액터 클래스 대신 컴포넌트) | - | T3 | - |
+| ALevelBuilderTestDoubleOpening | 액터 | LevelBuilderTestTools | 테스트 대역: 액터가 직접 구현한 경우. UCLASS 라 `#if WITH_DEV_AUTOMATION_TESTS` 로 감쌀 수 없어 DeveloperTool 모듈에 둔다(출시 빌드 제외) | - | T3 | - |
+| FLevelBuilderTestWorld | 구조체 | LevelBuilderTestTools | 맵 없는 테스트 게임 월드(BeginPlay·틱). 런타임·에디터·계약 테스트가 함께 쓴다 | - | T3 | - |
+
+## 대안 비교
+
+계약은 여러 모듈·게임이 기대는 큰 경계라 두 안을 비교했다(계획 대화, 2026-11-28).
+
+| 안 | 제약 | 모양(타입·함수) | 테스트 쉬움 | 바꾸기 쉬움 | 비용 |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| A | 내장 액터 클래스(ALevelBuilderDoor·Window)를 부모로 | 액터 상속, 열기 함수는 액터 멤버 | 게임 구현을 플러그인이 알아야 함 | 게임마다 부모가 정해져 있어 못 씀 | 낮음 |
+| B | 인터페이스 하나 + 기본 구현은 컴포넌트 | ILevelBuilderOpening(Apply·Get·Set·GetOpenAmount), 컴포넌트·액터 어느 쪽이든 구현 | 계약 검사가 구현을 몰라도 됨(대역·게임 구현 동일 경로) | 부모 클래스를 설정으로 바꿈 | 중간 |
+
+- 추천: B. 게임마다 부모 클래스가 정해질 수 있고(사용자 요청), 플러그인 자체 테스트는 게임 함수를 알 수 없다.
+- 사용자 결정: B(2026-11-28, "이 플러그인은 그거와 독립적이었으면", "인터페이스로 진행해야 하는 거 아니야?", "컴포넌트로 해도 되지 않나").
+
+## 변경 이력
+
+- 2026-11-28 처음 작성: T3(런타임 계약·기본 컴포넌트·TestTools 대역)

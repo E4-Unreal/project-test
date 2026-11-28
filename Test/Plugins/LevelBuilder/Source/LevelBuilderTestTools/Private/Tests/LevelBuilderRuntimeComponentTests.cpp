@@ -1,0 +1,196 @@
+// 기본 컴포넌트·테스트 대역으로 하는 런타임 테스트(대역이 이 모듈에 있어 여기 둔다).
+// 기대값은 계획의 수치(Z +90°, X 30 cm, 문 1.0/s·창 0.6/s)와 시험 장치의 닫힌 자세에서 손으로 계산한 리터럴이다.
+
+#include "Components/SceneComponent.h"
+#include "GameFramework/Actor.h"
+#include "LevelBuilderOpeningComponent.h"
+#include "LevelBuilderRuntimeLibrary.h"
+#include "LevelBuilderTestDoubleOpening.h"
+#include "LevelBuilderTestRig.h"
+#include "LevelBuilderTestWorld.h"
+#include "Misc/AutomationTest.h"
+
+#if WITH_DEV_AUTOMATION_TESTS
+
+namespace LevelBuilderComponentTests
+{
+	constexpr EAutomationTestFlags Flags = EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter;
+
+	/** 부품 둘과 기본 컴포넌트를 단 액터 */
+	ULevelBuilderOpeningComponent* MakeDoor(const FLevelBuilderTestWorld& W, bool bWithMissing = false)
+	{
+		AActor* Actor = W.Spawn(AActor::StaticClass());
+		LevelBuilderTestRig::AddTestParts(Actor);
+		auto* Comp = Cast<ULevelBuilderOpeningComponent>(
+			LevelBuilderTestRig::AddComponent(Actor, ULevelBuilderOpeningComponent::StaticClass(), TEXT("Opening")));
+		ILevelBuilderOpening::Execute_ApplyOpeningSpec(Comp, LevelBuilderTestRig::MakeSpec(bWithMissing));
+		return Comp;
+	}
+
+	USceneComponent* Part(AActor* Actor, FName Name)
+	{
+		return ULevelBuilderRuntimeLibrary::FindPartComponent(Actor, Name);
+	}
+
+	bool NearRot(const FRotator& A, const FRotator& B)
+	{
+		return A.Quaternion().AngularDistance(B.Quaternion()) < FMath::DegreesToRadians(0.1f);
+	}
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FLevelBuilderFindOpeningKindsTest, "LevelBuilder.Runtime.FindOpening.Kinds",
+	LevelBuilderComponentTests::Flags)
+
+bool FLevelBuilderFindOpeningKindsTest::RunTest(const FString& Parameters)
+{
+	using namespace LevelBuilderComponentTests;
+	FLevelBuilderTestWorld W;
+
+	ULevelBuilderOpeningComponent* Comp = MakeDoor(W);
+	TestEqual(TEXT("component implementer is found"), ULevelBuilderRuntimeLibrary::FindOpening(Comp->GetOwner()),
+		static_cast<UObject*>(Comp));
+
+	AActor* Double = W.Spawn(ALevelBuilderTestDoubleOpening::StaticClass());
+	TestEqual(TEXT("actor implementer is found"), ULevelBuilderRuntimeLibrary::FindOpening(Double),
+		static_cast<UObject*>(Double));
+
+	AActor* Plain = W.Spawn(AActor::StaticClass());
+	TestNull(TEXT("no implementer"), ULevelBuilderRuntimeLibrary::FindOpening(Plain));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FLevelBuilderLibraryDoubleTest, "LevelBuilder.Runtime.Library.CallsThroughContract",
+	LevelBuilderComponentTests::Flags)
+
+bool FLevelBuilderLibraryDoubleTest::RunTest(const FString& Parameters)
+{
+	FLevelBuilderTestWorld W;
+	auto* Double = Cast<ALevelBuilderTestDoubleOpening>(W.Spawn(ALevelBuilderTestDoubleOpening::StaticClass()));
+	LevelBuilderTestRig::AddTestParts(Double);
+	const FLevelBuilderOpeningSpec Spec = LevelBuilderTestRig::MakeSpec();
+	ILevelBuilderOpening::Execute_ApplyOpeningSpec(Double, Spec);
+
+	TestTrue(TEXT("set returns true"), ULevelBuilderRuntimeLibrary::SetActorOpenAmount(Double, 0.7f, false));
+	TestEqual(TEXT("double got alpha"), Double->LastAlpha, 0.7f);
+	TestFalse(TEXT("double got bInstant=false"), Double->bLastInstant);
+	TestEqual(TEXT("one call"), Double->SetCount, 1);
+	TestEqual(TEXT("get through contract"), ULevelBuilderRuntimeLibrary::GetActorOpenAmount(Double), 0.7f);
+
+	FLevelBuilderOpeningSpec Got;
+	TestTrue(TEXT("spec through contract"), ULevelBuilderRuntimeLibrary::GetActorOpeningSpec(Double, Got));
+	TestTrue(TEXT("same spec"), Got == Spec);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FLevelBuilderComponentInstantTest, "LevelBuilder.Runtime.Component.Instant",
+	LevelBuilderComponentTests::Flags)
+
+bool FLevelBuilderComponentInstantTest::RunTest(const FString& Parameters)
+{
+	using namespace LevelBuilderComponentTests;
+	FLevelBuilderTestWorld W;
+	ULevelBuilderOpeningComponent* Comp = MakeDoor(W);
+	AActor* Actor = Comp->GetOwner();
+
+	TestTrue(TEXT("set returns true"), ULevelBuilderRuntimeLibrary::SetActorOpenAmount(Actor, 1.f, true));
+	TestEqual(TEXT("amount 1"), ULevelBuilderRuntimeLibrary::GetActorOpenAmount(Actor), 1.f);
+	TestTrue(TEXT("leaf yaw 90"), NearRot(Part(Actor, LevelBuilderTestRig::Leaf)->GetRelativeRotation(), FRotator(0, 90, 0)));
+	TestTrue(TEXT("leaf hinge stays"),
+		Part(Actor, LevelBuilderTestRig::Leaf)->GetRelativeLocation().Equals(FVector(10, 0, 0), 0.1));
+	// TestSash 닫힘 (0,20,100) yaw 90 에서 로컬 X 30 cm → 월드(부모) +Y 30
+	TestTrue(TEXT("sash slid"), Part(Actor, LevelBuilderTestRig::Sash)->GetRelativeLocation().Equals(FVector(0, 50, 100), 0.1));
+	TestEqual(TEXT("state open"), Comp->GetOpenState(), ELevelBuilderOpenState::Open);
+
+	ULevelBuilderRuntimeLibrary::SetActorOpenAmount(Actor, 0.f, true);
+	TestTrue(TEXT("leaf back"), Part(Actor, LevelBuilderTestRig::Leaf)->GetRelativeTransform().Equals(LevelBuilderTestRig::LeafClosed(), 0.01));
+	TestTrue(TEXT("sash back"), Part(Actor, LevelBuilderTestRig::Sash)->GetRelativeTransform().Equals(LevelBuilderTestRig::SashClosed(), 0.01));
+	TestEqual(TEXT("state closed"), Comp->GetOpenState(), ELevelBuilderOpenState::Closed);
+
+	ULevelBuilderRuntimeLibrary::SetActorOpenAmount(Actor, 2.f, true);
+	TestEqual(TEXT("2 clamps to 1"), ULevelBuilderRuntimeLibrary::GetActorOpenAmount(Actor), 1.f);
+	ULevelBuilderRuntimeLibrary::SetActorOpenAmount(Actor, -1.f, true);
+	TestEqual(TEXT("-1 clamps to 0"), ULevelBuilderRuntimeLibrary::GetActorOpenAmount(Actor), 0.f);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FLevelBuilderComponentInterpolateTest, "LevelBuilder.Runtime.Component.Interpolate",
+	LevelBuilderComponentTests::Flags)
+
+bool FLevelBuilderComponentInterpolateTest::RunTest(const FString& Parameters)
+{
+	using namespace LevelBuilderComponentTests;
+	FLevelBuilderTestWorld W;
+	ULevelBuilderOpeningComponent* Comp = MakeDoor(W);
+	AActor* Actor = Comp->GetOwner();
+
+	TestEqual(TEXT("door speed 1.0"), Comp->GetEffectiveOpenSpeed(), 1.0f);
+	ULevelBuilderRuntimeLibrary::SetActorOpenAmount(Actor, 1.f, false);
+	TestEqual(TEXT("state opening"), Comp->GetOpenState(), ELevelBuilderOpenState::Opening);
+	TestEqual(TEXT("not moved before tick"), ULevelBuilderRuntimeLibrary::GetActorOpenAmount(Actor), 0.f);
+
+	W.Tick(0.25f);
+	TestNearlyEqual(TEXT("0.25 s at 1.0/s"), ULevelBuilderRuntimeLibrary::GetActorOpenAmount(Actor), 0.25f, 0.001f);
+
+	for (int32 i = 0; i < 100 && Comp->GetOpenState() != ELevelBuilderOpenState::Open; ++i)
+	{
+		W.Tick(0.1f);
+	}
+	TestEqual(TEXT("reaches 1"), ULevelBuilderRuntimeLibrary::GetActorOpenAmount(Actor), 1.f);
+	TestEqual(TEXT("state open"), Comp->GetOpenState(), ELevelBuilderOpenState::Open);
+	TestFalse(TEXT("tick off when still"), Comp->IsComponentTickEnabled());
+	TestTrue(TEXT("leaf open"), NearRot(Part(Actor, LevelBuilderTestRig::Leaf)->GetRelativeRotation(), FRotator(0, 90, 0)));
+
+	Comp->Close();
+	TestEqual(TEXT("state closing"), Comp->GetOpenState(), ELevelBuilderOpenState::Closing);
+	for (int32 i = 0; i < 100 && Comp->GetOpenState() != ELevelBuilderOpenState::Closed; ++i)
+	{
+		W.Tick(0.1f);
+	}
+	TestEqual(TEXT("back to 0"), ULevelBuilderRuntimeLibrary::GetActorOpenAmount(Actor), 0.f);
+	TestTrue(TEXT("leaf closed"), Part(Actor, LevelBuilderTestRig::Leaf)->GetRelativeTransform().Equals(LevelBuilderTestRig::LeafClosed(), 0.01));
+
+	Comp->Toggle();
+	TestEqual(TEXT("toggle opens"), Comp->GetOpenState(), ELevelBuilderOpenState::Opening);
+
+	FLevelBuilderOpeningSpec WindowSpec = LevelBuilderTestRig::MakeSpec();
+	WindowSpec.Kind = ELevelBuilderOpeningKind::Window;
+	ILevelBuilderOpening::Execute_ApplyOpeningSpec(Comp, WindowSpec);
+	TestEqual(TEXT("window speed 0.6"), Comp->GetEffectiveOpenSpeed(), 0.6f);
+	Comp->OpenSpeed = 2.f;
+	TestEqual(TEXT("explicit speed wins"), Comp->GetEffectiveOpenSpeed(), 2.f);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FLevelBuilderComponentMissingPartTest, "LevelBuilder.Runtime.Component.MissingPart",
+	LevelBuilderComponentTests::Flags)
+
+bool FLevelBuilderComponentMissingPartTest::RunTest(const FString& Parameters)
+{
+	using namespace LevelBuilderComponentTests;
+	AddExpectedMessage(TEXT("part component 'TestMissing' not found"), ELogVerbosity::Warning,
+		EAutomationExpectedMessageFlags::Contains, 1);
+	FLevelBuilderTestWorld W;
+	ULevelBuilderOpeningComponent* Comp = MakeDoor(W, true);
+	AActor* Actor = Comp->GetOwner();
+
+	ULevelBuilderRuntimeLibrary::SetActorOpenAmount(Actor, 1.f, true);
+	TestTrue(TEXT("leaf still opens"), NearRot(Part(Actor, LevelBuilderTestRig::Leaf)->GetRelativeRotation(), FRotator(0, 90, 0)));
+	TestTrue(TEXT("sash still opens"), Part(Actor, LevelBuilderTestRig::Sash)->GetRelativeLocation().Equals(FVector(0, 50, 100), 0.1));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FLevelBuilderComponentSpecTest, "LevelBuilder.Runtime.Component.Spec",
+	LevelBuilderComponentTests::Flags)
+
+bool FLevelBuilderComponentSpecTest::RunTest(const FString& Parameters)
+{
+	using namespace LevelBuilderComponentTests;
+	FLevelBuilderTestWorld W;
+	ULevelBuilderOpeningComponent* Comp = MakeDoor(W);
+	const FLevelBuilderOpeningSpec Got = ILevelBuilderOpening::Execute_GetOpeningSpec(Comp);
+	TestTrue(TEXT("spec stored"), Got == LevelBuilderTestRig::MakeSpec());
+	TestEqual(TEXT("version"), Got.Version, 1);
+	return true;
+}
+
+#endif // WITH_DEV_AUTOMATION_TESTS
