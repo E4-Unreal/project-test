@@ -1,5 +1,5 @@
 # dt-space 독립 검사 기준. 평면도·floorplan.yaml 주석·사용자 지시에서 손으로 옮긴 값이다(모듈 계산을 다시 쓰지 않는다).
-# pytest(pipeline/tests)와 언리얼 검사(ue_check_level)가 같은 파일을 읽는다.
+# pytest(levelbuilder/tests)와 언리얼 검사(lb_check)가 같은 파일을 읽는다.
 # 키 끝의 _m 은 원본 좌표(m, x 동·y 북·z 위), _ue_cm 은 언리얼 좌표(cm, y 반전)다.
 schema_version: 1
 

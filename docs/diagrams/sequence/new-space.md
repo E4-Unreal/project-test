@@ -14,7 +14,7 @@ sequenceDiagram
   rect rgb(230,230,230)
   C->>C: 창호 spec 작성(다음 계획)
   end
-  C->>S: run_space id all
+  C->>S: lb id all
   S->>S: 모델링·레벨·검사·촬영
   S-->>C: 결과 JSON·사진
   C->>C: 사진과 대조·도면 수정

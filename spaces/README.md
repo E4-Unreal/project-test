@@ -1,7 +1,7 @@
 # 공간 원본
 
 현실 공간 하나가 폴더 하나(`spaces/<공간 id>/`)다. 언리얼 레벨·블렌더 파일·FBX 는 모두 이 폴더에서 다시 만드는
-생성물이라, 손으로 고친 것은 다음 생성 때 사라진다. 도구는 `pipeline/`(사용법은 `pipeline/README.md`)에 있고 공간
+생성물이라, 손으로 고친 것은 다음 생성 때 사라진다. 도구는 `levelbuilder/`(사용법은 `levelbuilder/README.md`)에 있고 공간
 이름을 모른다.
 
 ## 역할
@@ -40,7 +40,7 @@ spaces/<id>/
    - 해석 규칙: 개구부 `offset` 은 벽 `from` 에서 개구부 중심까지, 창 `panels.rows` 는 아래→위, `cols` 는 벽 `from`→`to`.
      문 `swing` 은 `double-left|double-right`(벽 진행 방향 왼쪽 법선 쪽으로 열림)만 지원한다. 방 윤곽은 축 정렬 직사각형만 된다.
 3. **설정(`scene.yaml`)**
-   - 없는 키는 기본값을 쓴다(`pipeline/spacekit/scene.py`): 방 폴더 `<방 id>_<도면 name>`, 외벽 없음, 조명 없음,
+   - 없는 키는 기본값을 쓴다(`levelbuilder/lb_plan/scene.py`): 방 폴더 `<방 id>_<도면 name>`, 외벽 없음, 조명 없음,
      해 10000 lux·실내 EV100 9.5, 방마다 자동 시점 + 위 시점 + 열림 미리보기.
    - 두 방 사이 벽(칸막이)의 문·창은 `opening_rooms` 로 소속을 정한다. 빠지면 생성이 오류로 멈춘다.
    - 사진에서 추정한 값(조명 크기·밝기 등)은 `assumed` 에 적는다.
@@ -48,15 +48,15 @@ spaces/<id>/
      `hide`(그 시점에서 숨길 토글 그룹 목록: `ceiling`, `ceiling_devices`, 모르는 그룹은 오류). 위 시점은 보통
      `hide: [ceiling]`(천장만 숨기고 장치는 보임)이고, 같은 위치에서 `hide` 만 다른 시점을 두면 토글 검사가 그 사진 쌍을 비교한다
      (예: dt-space 의 `top`·`top_bare`·`top_closed`).
-   - 벤치 `bench:`(선택): 공용 기본값 `pipeline/bench_defaults.yaml` 에서 바꿀 것만 쓴다. 방마다 `cameras[]`
+   - 벤치 `bench:`(선택): 공용 기본값 `levelbuilder/bench_defaults.yaml` 에서 바꿀 것만 쓴다. 방마다 `cameras[]`
      (`name`·`eye`·`at`·`fov`, 원본 좌표 m, 이름은 영문·숫자·밑줄)와 `sequence_camera`(회전 시퀀스 시작 카메라, 기본 첫 카메라),
      그 밖에 `resolutions`·`variants`(`spNN` 내부 해상도 % 또는 진단 판)·`segments`·`static_times`. 카메라를 안 쓰면
-     그 방 실내 촬영 시점, 그것도 없으면 방 가운데. 검증은 `pipeline/benchkit/config.py`.
+     그 방 실내 촬영 시점, 그것도 없으면 방 가운데. 검증은 `levelbuilder/lb_bench/config.py`.
 4. **검사 기준(`expect.yaml`)**
    - 실측·사진·평면도에서 **독립적으로** 손으로 옮긴 값만 쓴다. 모듈 계산 결과를 복사하지 않는다.
    - 벽·개구부 범위, 개구부 소속 방, 피벗, 문 열림 방위(`open_side`), 창 열림 방위(`window_out_side`), 액터 경계,
      트레이스. pytest 와 언리얼 검사가 같은 파일을 읽는다.
-5. **실행**: `uv run --script pipeline/run_space.py <id> all`(결과 `ok:true` 까지)
+5. **실행**: `uv run --script levelbuilder/lb.py <id> all`(결과 `ok:true` 까지)
 6. **대조와 보고**
    - `build/<id>/shots/` 의 결과 사진과 실제 사진을 나란히 보고 다른 곳(문·창 위치, 열림 방향, 색)을 적는다.
    - 다르면 도면·scene 을 고쳐 다시 실행한다. 기록(`survey/`)은 고치지 않는다.
@@ -77,5 +77,5 @@ spaces/<id>/
 ## 새 공간 추가
 
 1. 위 작성 절차 1~4 로 `spaces/<id>/` 를 만든다(`scene.yaml`·`expect.yaml` 은 필요한 키만).
-2. `uv run --script pipeline/run_space.py <id> all` 을 돌린다(처음 한 번은 `setup`).
-3. `uvx --with pyyaml==6.0.3 pytest -q pipeline/tests` 가 새 공간의 `expect.yaml` 로도 돈다.
+2. `uv run --script levelbuilder/lb.py <id> all` 을 돌린다(처음 한 번은 `setup`).
+3. `uvx --with pyyaml==6.0.3 pytest -q levelbuilder/tests` 가 새 공간의 `expect.yaml` 로도 돈다.

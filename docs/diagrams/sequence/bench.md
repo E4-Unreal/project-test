@@ -6,8 +6,8 @@ title: 공간 하나 벤치 실행 (시퀀스)
 ---
 sequenceDiagram
   actor U as 사용자
-  participant R as run_space.py
-  participant K as benchkit
+  participant R as lb.py
+  participant K as lb_bench
   participant E as 에디터 Python
   participant G as 게임(창 없음)
   participant A as AutomatedPerfTesting

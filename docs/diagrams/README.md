@@ -2,7 +2,7 @@
 
 ## 목적
 
-이 저장소는 UE 5.7 프로젝트 `Test` 와, 현실 공간을 언리얼 레벨로 옮기는 범용 파이프라인(`pipeline/`)을 담는다.
+이 저장소는 UE 5.7 프로젝트 `Test` 와, 현실 공간을 언리얼 레벨로 옮기는 범용 파이프라인(`levelbuilder/`)을 담는다.
 사용자는 실측 수치와 사진만 내고, Claude 가 공간 폴더(`spaces/<id>/`: 기록·도면·설정·검사 기준)를 쓰며, 나머지는
 스크립트가 한다(블렌더 부품 모델링 → 언리얼 Level Instance 레벨 → 검사 → 촬영). 어떤 방이든 같은 흐름으로 옮기는 것이
 목표이고, 첫 공간은 dt-space 다. 문·창은 문짝·창짝을 경첩·레일 피벗으로 나누고 열린 자세를 계산하지만, 여닫는 게임
@@ -25,5 +25,5 @@
 
 ### class/
 
-- [class/spacekit.md](class/spacekit.md): spacekit 모델 (클래스)
-- [class/benchkit.md](class/benchkit.md): benchkit 벤치 (클래스)
+- [class/lb_plan.md](class/lb_plan.md): lb_plan 모델 (클래스)
+- [class/lb_bench.md](class/lb_bench.md): lb_bench 벤치 (클래스)
