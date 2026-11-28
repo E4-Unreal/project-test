@@ -135,6 +135,8 @@ bool FLevelBuilderRunnerArgsTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("window panel video"), VideoName(TEXT("LS_DtSpace_Bench_Open_N3_Top_Right")), FString(TEXT("open_N3_Top_Right")));
 	TestEqual(TEXT("old opening video"), VideoName(TEXT("LS_DtSpace_Bench_Open_D1")), FString(TEXT("open_D1")));
 	TestEqual(TEXT("turn video"), VideoName(TEXT("LS_DtSpace_Bench_R01")), FString(TEXT("R01_turn")));
+	TestEqual(TEXT("opening cameras: push first (camera cut)"), FString::Join(OpeningCameras(), TEXT(",")), FString(TEXT("push,pull")));
+	TestEqual(TEXT("camera video"), CameraVideoName(TEXT("LS_DtSpace_Bench_Open_D1_Left"), TEXT("pull")), FString(TEXT("open_D1_Left_pull")));
 	// 움직임 = max(닫힘 대 여는 중, 닫힘 대 열림): 미닫이 동시 열기는 열림이 닫힘과 비슷해 여는 중이 크다
 	TestEqual(TEXT("opening frame wins"), MovementDiff(25.0, 3.0), 25.0);
 	TestEqual(TEXT("open frame wins"), MovementDiff(12.0, 30.0), 30.0);

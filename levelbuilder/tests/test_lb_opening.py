@@ -1,6 +1,6 @@
 """개구부 여닫이 카메라·시퀀스 계획 테스트.
 
-기대값은 계획의 수치(타임라인 17 s, 키 시각, 여유 10 %, 최소 0.3 m, 시야각 90~110°, 사례 20개)와 expect.yaml 의
+기대값은 계획의 수치(타임라인 10 s, 키 시각, 여유 10 %, 최소 0.3 m, 시야각 90~110°, 사례 20개)와 expect.yaml 의
 열림 방위, 도면 리터럴(W4 중심선 x 0, 두께 0.2)이다.
 """
 
@@ -46,25 +46,25 @@ def test_all_faces_fully_visible(views):
             assert v.fov == 90.0
 
 
-def test_open_face_on_open_side(dt, views):
-    # open 면 카메라는 열려 나가는 방위 쪽(문 open_side, 창 window_out_side)에 선다
+def test_pull_face_on_open_side(dt, views):
+    # pull 면 카메라는 열려 나가는 방위 쪽(문 open_side, 창 window_out_side), push 면은 반대쪽에 선다
     sides = {**EXPECT["open_side"], **EXPECT["window_out_side"]}
     for oid, side in sides.items():
-        v = views[oid]["open"]
+        v = views[oid]["pull"]
         box = v.box_ue
         center = ((box[0] + box[3]) / 2, (box[1] + box[4]) / 2)
         dx, dy = UE_DIR[side]
         assert (v.eye_ue[0] - center[0]) * dx + (v.eye_ue[1] - center[1]) * dy > 0, oid
-        back = views[oid]["back"]
+        back = views[oid]["push"]
         assert (back.eye_ue[0] - center[0]) * dx + (
             back.eye_ue[1] - center[1]
         ) * dy < 0, oid
 
 
-def test_open_face_keeps_gap(dt, views):
-    # 열린 부품(상자)이 카메라 앞 0.3 m 보다 가깝지 않다
+def test_pull_face_keeps_gap(dt, views):
+    # 열린 부품(상자)이 pull 카메라 앞 0.3 m 보다 가깝지 않다
     for oid, faces in views.items():
-        v = faces["open"]
+        v = faces["pull"]
         b = v.box_ue
         d = oc.open_direction_ue(dt, dt.units[oid])
         nearest = max(
@@ -92,7 +92,7 @@ def test_outside_clearance_uses_outer_face(dt):
 
 def test_space_limit_widens_fov(dt):
     # 좁은 시야각(20°)을 원하면 방 안 카메라는 벽 앞 여유까지만 물리고 시야각을 넓힌다(최대 110°)
-    v = oc.face_view(dt, dt.units["D1"], "open", fov=20.0)
+    v = oc.face_view(dt, dt.units["D1"], "pull", fov=20.0)
     assert v.room == "R01"
     assert 20.0 < v.fov <= oc.MAX_FOV_DEG
     assert v.full, v.reason
@@ -103,22 +103,32 @@ def test_space_limit_widens_fov(dt):
 
 
 def test_timeline_literals():
+    # 한 주기 10 s: 예열 3 → 닫힘 1 → 여는 중 2 → 열림 1 → 닫는 중 2 → 끝 닫힘 1(면 공통, 두 카메라가 같은 순간을 찍음)
     keys, markers, frames = opening.timeline()
     assert keys == [
-        [3.0, 0.0], [4.0, 0.0], [6.0, 1.0], [7.0, 1.0], [9.0, 0.0], [10.0, 0.0],
-        [11.0, 0.0], [13.0, 1.0], [14.0, 1.0], [16.0, 0.0], [17.0, 0.0],
-    ]  # fmt: skip
-    assert opening.TOTAL_S == 17.0
-    assert [m[1] for m in markers] == [0, 3, 4, 6, 7, 9, 10, 11, 13, 14, 16]
-    assert markers[1][0] == "open.closed" and markers[6][0] == "back.closed"
-    assert frames["open"] == {
+        [3.0, 0.0],
+        [4.0, 0.0],
+        [6.0, 1.0],
+        [7.0, 1.0],
+        [9.0, 0.0],
+        [10.0, 0.0],
+    ]
+    assert opening.TOTAL_S == 10.0
+    assert markers == [
+        ["warmup", 0.0],
+        ["closed", 3.0],
+        ["opening", 4.0],
+        ["open", 6.0],
+        ["closing", 7.0],
+        ["closed_end", 9.0],
+    ]
+    assert frames == {
         "closed": 3.5,
         "opening": 5.0,
         "open": 6.5,
         "closing": 8.0,
         "closed_end": 9.5,
     }
-    assert frames["back"]["closed_end"] == 16.5
 
 
 @pytest.fixture(scope="module")
@@ -135,7 +145,10 @@ def test_bench_plan_has_openings(dt, bench_plan):
     d1 = plan["openings"]["D1"]
     assert "sequence" not in d1  # 시퀀스는 사례마다
     assert d1["target_tag"] == "Space.Elem:D1"
-    assert set(d1["faces"]) == {"open", "back"}
+    assert set(d1["faces"]) == {"push", "pull"}
+    assert "cut_s" not in d1  # 카메라 컷은 push 하나(시퀀스 만들기)
+    assert d1["total_s"] == 10.0
+    assert d1["frames_s"]["closed_end"] == 9.5
     assert all(r["markers"][0] == ["warmup", 0.0] for r in plan["rooms"].values())
 
 
@@ -177,7 +190,7 @@ def test_judge_box_inside_screen_box(bench_plan):
     # 판정 상자: 화면 안, 그 면 전체 상자 투영 안
     for oid, op in bench_plan["openings"].items():
         for name, case in op["cases"].items():
-            assert set(case["judge_box"]) == {"open", "back"}, (oid, name)
+            assert set(case["judge_box"]) == {"push", "pull"}, (oid, name)
             for face, jb in case["judge_box"].items():
                 sb = op["faces"][face]["screen_box"]
                 assert 0 <= jb[0] < jb[2] <= 1 and 0 <= jb[1] < jb[3] <= 1, (
@@ -192,19 +205,22 @@ def test_judge_box_inside_screen_box(bench_plan):
 def test_judge_box_drops_fixed_frame(bench_plan):
     # N1 위걸이 창짝은 아래 칸: 창 전체(위 고정 칸 포함) 상자보다 위쪽이 확 줄어든다(N1 이 8.8 로 실패한 원인)
     op = bench_plan["openings"]["N1"]
-    for face in ("open", "back"):
+    for face in ("push", "pull"):
         jb = op["cases"]["All"]["judge_box"][face]
         sb = op["faces"][face]["screen_box"]
         assert jb[1] - sb[1] > 0.5, face
-    # D1 한 짝만 열면 판정 상자는 그 문짝 쪽 화면 절반
-    d1 = bench_plan["openings"]["D1"]
-    left, right = (
-        d1["cases"]["Left"]["judge_box"]["open"],
-        d1["cases"]["Right"]["judge_box"]["open"],
-    )
-    assert left[0] == pytest.approx(0.5, abs=1e-3) and right[2] == pytest.approx(
-        0.5, abs=1e-3
-    )
+    # D1 한 짝만 열면 판정 상자는 그 문짝 쪽 화면 절반: push 면은 이름 좌우 = 화면 좌우, pull 면은 반대
+    cases = bench_plan["openings"]["D1"]["cases"]
+    left, right = cases["Left"]["judge_box"], cases["Right"]["judge_box"]
+    assert left["push"][2] == pytest.approx(0.5, abs=1e-3)
+    assert right["push"][0] == pytest.approx(0.5, abs=1e-3)
+    assert left["pull"][0] == pytest.approx(0.5, abs=1e-3)
+    assert right["pull"][2] == pytest.approx(0.5, abs=1e-3)
+
+
+def test_face_name_rejected(dt):
+    with pytest.raises(ValueError, match="미지원"):
+        oc.face_view(dt, dt.units["D1"], "open")
 
 
 def _part(name, kind="Rotate"):

@@ -4,10 +4,11 @@
   → 올려다본 채 회전 → 멈춤(플러그인 Sequence 테스트가 재생·CSV 기록)
 - 벤치 맵(계획의 map): 메인 맵 복제. PlayerStart 를 슬래브 아래로 옮겨 기본 폰(구)이 화면에 안 나오게 하고,
   계획의 카메라마다 고정 카메라(AutomatedPerfTestStaticCamera, 라벨 = 계획 label)를 둠. 메인 맵은 바꾸지 않음
-- 개구부·사례마다 여닫이 시퀀스(계획의 openings[ID].cases): 카메라 두 대(open 면 → back 면 컷), 구동 액터
+- 개구부·사례마다 여닫이 시퀀스(계획의 openings[ID].cases): 카메라 두 대(바인딩 이름 push·pull, 둘 다 끝까지 Spawn,
+  카메라 컷은 0~끝 push 하나. 녹화는 MRQ 모든 카메라 렌더로 둘 다 찍음), 구동 액터
   (LevelBuilderOpeningDriver, Spawnable, 템플릿 target_tag·target_part(All 이면 비움))의 OpenAmount float 키(LINEAR),
   구간 마커. 만들기 전에 벤치 폴더의 옛 LS_*_Bench_Open_* 를 지움(옛 이름 고아 방지)
-- 시퀀스마다 구간 마커(회전: 구간 이름, 여닫이: warmup·<면>.<구간>)를 단다. 실행기가 마커로 구간을 나눈다
+- 시퀀스마다 구간 마커(회전: 구간 이름, 여닫이: warmup·closed·opening·open·closing·closed_end)를 단다. 실행기가 마커로 구간을 나눈다
 - 시점·좌표·여유 검사는 계획이 이미 함(UE cm·도). 여기서는 배치 계산을 하지 않음
 - 레벨 단계가 공간 폴더를 지우므로 bench 때마다 다시 만들고 저장소에는 넣지 않음(.gitignore)
 - 결과: SPACE_BUILD_DIR/results/bench.json(맵, 방별 시퀀스, 카메라 라벨)
@@ -51,6 +52,8 @@ def _replace(path: str) -> None:
 
 
 LINEAR = unreal.MovieSceneKeyInterpolation.LINEAR
+OPENING_FACES = ("push", "pull")  # 첫 면이 카메라 컷(실시간 측정 화면)
+TURN_CAMERA = "turn"  # 회전 시퀀스 카메라 바인딩 이름(MRQ {camera_name})
 
 
 def _add_markers(seq, markers, fps: int) -> int:
@@ -79,12 +82,36 @@ def _new_sequence(path: str, fps: int, total: int):
     return seq
 
 
-def _fixed_camera(seq, total: int, eye, pitch: float, yaw: float, fov: float):
+def _camera(seq, name: str, fov: float):
+    """이름 있는 카메라 Spawnable + 카메라 컴포넌트 바인딩(MRQ 모든 카메라 렌더가 카메라로 찾음).
+
+    - MRQ 는 카메라 컴포넌트 Possessable(부모 = 카메라 액터)을 찾고 {camera_name} 에 부모 바인딩 이름을 씀
+      (MoviePipelineBlueprintLibrary). 템플릿 컴포넌트로는 add_possessable 이 바인딩을 만들지 않아(실측)
+      엔진 예제(sequencer_examples.py)처럼 임시 액터로 Spawnable 을 만들고 그 컴포넌트를 붙인 뒤 임시 액터를 지움
+    """
+    eas = unreal.get_editor_subsystem(unreal.EditorActorSubsystem)
+    actor = eas.spawn_actor_from_class(unreal.CameraActor, unreal.Vector(0, 0, 0))
+    if actor is None:
+        raise RuntimeError(f"임시 카메라 생성 실패: {name}")
+    try:
+        actor.camera_component.set_editor_property("field_of_view", fov)
+        binding = seq.add_spawnable_from_instance(actor)
+        component = seq.add_possessable(actor.camera_component)
+        component.set_parent(binding)
+    finally:
+        eas.destroy_actor(actor)
+    if not component.is_valid():
+        raise RuntimeError(f"카메라 컴포넌트 바인딩 생성 실패: {name}")
+    binding.set_name(name)
+    binding.set_display_name(name)
+    return binding
+
+
+def _fixed_camera(
+    seq, name: str, total: int, eye, pitch: float, yaw: float, fov: float
+):
     """고정 카메라 Spawnable(변환 키 하나)"""
-    binding = seq.add_spawnable_from_class(unreal.CameraActor)
-    template = binding.get_object_template()
-    if template is not None:
-        template.camera_component.set_editor_property("field_of_view", fov)
+    binding = _camera(seq, name, fov)
     section = binding.add_track(unreal.MovieScene3DTransformTrack).add_section()
     section.set_range(0, total)
     ch = section.get_all_channels()
@@ -92,6 +119,19 @@ def _fixed_camera(seq, total: int, eye, pitch: float, yaw: float, fov: float):
     for i, v in enumerate((*eye, 0.0, pitch, yaw, 1.0, 1.0, 1.0)):
         ch[i].add_key(t, float(v), interpolation=LINEAR)
     return binding
+
+
+def _keep_spawned(binding, total: int) -> None:
+    """Spawn 트랙을 0~끝 내내 켬(카메라 컷에 없는 카메라도 MRQ 모든 카메라 렌더에 잡히게)"""
+    tracks = binding.find_tracks_by_type(unreal.MovieSceneSpawnTrack)
+    track = tracks[0] if tracks else binding.add_track(unreal.MovieSceneSpawnTrack)
+    sections = track.get_sections() or [track.add_section()]
+    for section in sections:
+        section.set_range(0, total)
+        channels = section.get_all_channels()
+        for key in list(channels[0].get_keys()):
+            channels[0].remove_key(key)
+        channels[0].set_default(True)
 
 
 def _remove_opening_sequences(folder: str) -> list[str]:
@@ -110,19 +150,22 @@ def _remove_opening_sequences(folder: str) -> list[str]:
 
 
 def _make_opening_sequence(plan: dict, op: dict, case: dict) -> dict:
-    """여닫이 시퀀스(사례 하나): open 면 → back 면 카메라 컷, 구동 액터 OpenAmount 키, 마커"""
+    """여닫이 시퀀스(사례 하나): 카메라 push·pull(컷은 push 하나), 구동 액터 OpenAmount 키, 마커"""
     fps = plan["fps"]
     total = round(op["total_s"] * fps)
     path = case["sequence"]
     seq = _new_sequence(path, fps, total)
-    cut_track = seq.add_track(unreal.MovieSceneCameraCutTrack)
-    for face in ("open", "back"):
+    cams = {}
+    for face in OPENING_FACES:
         f = op["faces"][face]
-        cam = _fixed_camera(seq, total, f["eye_ue"], f["pitch"], f["yaw"], f["fov"])
-        a, b = (round(t * fps) for t in op["cut_s"][face])
-        cut = cut_track.add_section()
-        cut.set_range(a, b)
-        cut.set_camera_binding_id(_binding_id(seq, cam))
+        cam = _fixed_camera(
+            seq, face, total, f["eye_ue"], f["pitch"], f["yaw"], f["fov"]
+        )
+        _keep_spawned(cam, total)
+        cams[face] = cam
+    cut = seq.add_track(unreal.MovieSceneCameraCutTrack).add_section()
+    cut.set_range(0, total)
+    cut.set_camera_binding_id(_binding_id(seq, cams[OPENING_FACES[0]]))
     driver_cls = getattr(unreal, "LevelBuilderOpeningDriver", None)
     if driver_cls is None:
         raise RuntimeError(
@@ -155,6 +198,7 @@ def _make_opening_sequence(plan: dict, op: dict, case: dict) -> dict:
         "keys": got_keys,
         "markers": markers,
         "frames": total,
+        "cameras": [str(c.get_display_name()) for c in cams.values()],
     }
 
 
@@ -172,10 +216,7 @@ def _make_sequence(path: str, plan: dict, room: dict):
     seq.set_tick_resolution(unreal.FrameRate(fps, 1))
     seq.set_playback_start(0)
     seq.set_playback_end(total)
-    binding = seq.add_spawnable_from_class(unreal.CameraActor)
-    template = binding.get_object_template()
-    if template is not None:
-        template.camera_component.set_editor_property("field_of_view", room["fov"])
+    binding = _camera(seq, TURN_CAMERA, room["fov"])
     section = binding.add_track(unreal.MovieScene3DTransformTrack).add_section()
     section.set_range(0, total)
     ch = section.get_all_channels()  # 위치 xyz, 회전 roll·pitch·yaw, 크기 xyz

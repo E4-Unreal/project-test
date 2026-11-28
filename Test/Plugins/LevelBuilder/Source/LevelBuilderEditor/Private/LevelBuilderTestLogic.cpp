@@ -254,6 +254,16 @@ namespace LevelBuilderTestLogic
 		return (At == INDEX_NONE ? SequenceName : SequenceName.Mid(At + 7)) + TEXT("_turn");
 	}
 
+	TArray<FString> OpeningCameras()
+	{
+		return {TEXT("push"), TEXT("pull")};
+	}
+
+	FString CameraVideoName(const FString& SequenceName, const FString& Camera)
+	{
+		return VideoName(SequenceName) + TEXT("_") + Camera;
+	}
+
 	bool LoadPng(const FString& Path, TArray<FColor>& Out, int32& OutWidth, int32& OutHeight)
 	{
 		TArray<uint8> Bytes;

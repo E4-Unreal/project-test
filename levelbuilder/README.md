@@ -29,7 +29,8 @@
 | `lb_bench/report.py` | 가성비 판정, 배율 적용 확인, 그래프·비교 이미지 |
 | `unreal/lb_bench_sequence.py` | 에디터 Python: 계획 JSON 대로 벤치 시퀀스(회전·여닫이, 구간 마커)·벤치 맵·고정 카메라만 만듦 |
 | `lb_plan/opening_camera.py` | 개구부 여닫이 촬영 카메라(앞뒤 두 면, 열린 부품까지 담는 거리, 공간 부족 시 시야각 확대, 건물 밖 여유) |
-| `lb_bench/opening.py` | 여닫이 시퀀스 계획(17 s 타임라인, OpenAmount 키, 마커, 대표 프레임, 판정 기준) |
+| `lb_bench/opening.py` | 여닫이 시퀀스 계획(10 s 타임라인 한 주기, OpenAmount 키, 마커, 대표 프레임, 판정 기준) |
+| `lb_bench/video.py` | 여닫이 카메라 영상 좌우 합성(왼쪽 push·오른쪽 pull, imageio-ffmpeg, 증분) |
 | `lb.py` | 단계 실행(창 없이), 결과 JSON 판정, bench·bench-report 진입 |
 
 `lb_plan` 은 PyYAML 만 쓰는 순수 패키지라 블렌더(3.13)·언리얼(3.11)·pytest 가 같은 코드를 읽는다.
@@ -46,7 +47,7 @@ uv run --script levelbuilder/lb.py <id> bench-report [--force]               # �
 uv run --script levelbuilder/lb.py <id> {bench-seq|record}   # 언리얼 테스트 실행기(구간 FPS / MRQ 영상·판정), bench 가 준비한 시퀀스로
 uv run --script levelbuilder/lb.py <id> {parts|level|check|capture} \
   [--blender EXE] [--editor EXE] [--project .uproject] [--scalability 0,1,2,3,4] [--rebuild-shared] [--timeout s]
-uvx --with pytest-xdist --with pyyaml==6.0.3 --with psutil --with numpy --with pillow --with matplotlib   pytest -n auto --dist loadfile -q levelbuilder/tests   # 공간마다 expect.yaml 로 매개변수화
+uvx --with pytest-xdist --with pyyaml==6.0.3 --with psutil --with numpy --with pillow --with matplotlib --with imageio-ffmpeg   pytest -n auto --dist loadfile -q levelbuilder/tests   # 공간마다 expect.yaml 로 매개변수화
 ```
 
 - 블렌더·에디터 위치: 인자 → `BLENDER_EXE`·`UE_EDITOR_EXE` → 알려진 설치 경로(에디터는 `.uproject` 의 엔진 버전).
@@ -196,9 +197,18 @@ uvx --with pytest-xdist --with pyyaml==6.0.3 --with psutil --with numpy --with p
   - 플러그인 기본 설정 `APT.DynamicRes.LockedScreenPercentage=60` 은 `-AutomatedPerfTest.LockDynamicRes` 를 줄 때만
     걸린다(안 줌).
   - 이전 방식에서 버린 것: 무비 캡처(고정 시간 간격에 GPU 2 배, 사진에 색 점), OS 화면 캡처(창 필요).
-- 여닫이 테스트 시퀀스(`LS_<Asset>_Bench_Open_<ID>_<사례>`, 개구부·사례마다, `bench` 준비 때 함께 만듦): 예열 3 s → open 면 7 s →
-  back 면 7 s(한 주기: 닫힘 1 → 여는 중 2 → 열림 1 → 닫는 중 2 → 닫힘 1 s). 시퀀스가 구동 액터(`LevelBuilderOpeningDriver`,
+- 여닫이 테스트 시퀀스(`LS_<Asset>_Bench_Open_<ID>_<사례>`, 개구부·사례마다, `bench` 준비 때 함께 만듦): 10 s = 예열 3 s →
+  한 주기 7 s(닫힘 1 → 여는 중 2 → 열림 1 → 닫는 중 2 → 끝 닫힘 1 s). 시퀀스가 구동 액터(`LevelBuilderOpeningDriver`,
   TestTools 모듈, Spawnable)의 `OpenAmount` 에 키를 달고, 구동 액터가 `Space.Elem:<ID>` 태그 액터에 계약으로 전한다.
+  - 카메라 두 대가 같은 한 주기를 찍는다. 면 이름은 `push`(밀려 나가는 쪽에 서서 열리는 방향을 봄: 부품 이름 좌우 = 화면 좌우,
+    창은 보통 실내)·`pull`(열려 나오는 쪽). 시퀀스의 카메라 바인딩 이름이 면 이름이고 둘 다 끝까지 Spawn 된다. 카메라 컷은
+    0~끝 `push` 하나라 실시간 측정(bench)은 `push` 한 화면만 그린다(FPS 영향 없음). 녹화(record)는 MRQ 모든 카메라 렌더
+    (`bRenderAllCameras`)로 두 카메라를 같은 순간에 찍고, `lb.py record` 가 좌우로 붙여(왼쪽 `push`, 오른쪽 `pull`)
+    `videos/open_<ID>_<사례>.mp4`(3840×1080 H.264)를 만든다. 카메라별 영상은 `videos/cameras/open_<ID>_<사례>_<면>.mp4`.
+    - MRQ 는 카메라 컴포넌트 바인딩(부모 = 카메라 액터)으로 카메라를 찾고 부모 바인딩 이름을 `{camera_name}` 에 쓴다. 템플릿
+      컴포넌트로는 바인딩이 생기지 않아(2026-11-29 실측: `main_camera` 하나만 렌더) 임시 카메라 액터로 Spawnable 을 만든다.
+    - 렌더 시간은 카메라 수만큼 곱절이다(D1 `All` 10 s 두 카메라 55 s, 2026-11-29). 합성은 입력 해시 증분이라 다시 돌려도
+      바뀐 사례만 다시 붙인다(`--force` 는 전부).
   - 사례(`lb_bench/opening.py`): 움직이는 부품(문짝·창짝)마다 한 짝만 여는 사례(구동 액터 `TargetPart`) + 둘 이상이면 동시(`All`,
     개구부 전체). 사례 이름은 부품 이름이다. 움직이는 부품이 하나면 `All` 하나. dt-space 는 D1~D3 `Left`·`Right`·`All`, N1 `All`,
     N2 `Bottom_Left`·`Bottom_Right`·`Top_Right`·`All`, N3·N4 `Top_Left`·`Top_Right`·`All` 로 20개. 개구부 ID 에는 `_` 를 쓸 수 없다
@@ -207,7 +217,7 @@ uvx --with pytest-xdist --with pyyaml==6.0.3 --with psutil --with numpy --with p
     자식 유리만 쓸고 지나가는 상자(`cases[사례].judge_box[면]`, 고정 틀·칸 제외) 안에서 잰다. 움직임은
     max(닫힘 대 여는 중, 닫힘 대 열림) > 10/255(미닫이 `All` 은 끝까지 열면 두 짝이 자리를 바꿔 열림이 닫힘과 비슷하다).
   - 카메라(`lb_plan/opening_camera.py`): 면마다 상자 중심 높이에서 정면, 틀과 열린 문짝·창짝이 쓸고 지나가는 상자가 시야각 90°
-    (16:9) 안에 여유 10 % 로 다 들어오는 최소 거리. open 면은 상자가 카메라 앞 0.3 m 보다 가깝지 않게 더 물린다. 방 안에서
+    (16:9) 안에 여유 10 % 로 다 들어오는 최소 거리. pull 면은 상자가 카메라 앞 0.3 m 보다 가깝지 않게 더 물린다. 방 안에서
     공간이 모자라면 벽 앞 여유까지만 물리고 시야각을 최대 110° 까지 넓히며, 그래도 안 되면 `full: false` 와 이유를 남긴다.
     건물 밖 카메라는 벽 바깥면(중심선 ± 두께/2)·건물 외곽에서 여유 반경 0.12 m 이상이어야 한다. dt-space 는 7개 개구부의
     두 면 모두 90° 로 전체가 보인다.

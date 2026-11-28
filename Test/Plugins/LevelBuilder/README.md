@@ -174,10 +174,14 @@ UnrealEditor-Cmd <uproject> -run=LevelBuilderTest -mode=bench|record|all -map=/G
   명령행 덮어쓰기로 주므로 `DefaultEngine.ini` 를 바꾸지 않는다(2026-11-29 실측으로 등록 확인). 구동 액터가 대상을 못 찾으면
   (`LEVELBUILDER_DRIVER_NO_TARGET`) 판정 실패다.
 - record: Movie Render Queue 명령행 렌더(`-LevelSequence -MoviePipelineConfig -MoviePipelineLocalExecutorClass=…InProcessExecutor`).
-  프리셋 `<맵 폴더>/MRQ_LevelBuilderRecord` 는 실행기가 만든다(30 fps, 해상도, Deferred 패스, PNG, MP4 `MoviePipelineMP4EncoderOutput`,
-  파일 이름 `{sequence_name}/{sequence_name}.{frame_number}`). 시퀀스마다 MP4 를 `videos/`(여닫이 `open_<ID>.mp4`, 회전 `<방>_turn.mp4`)로
-  옮기고 대표 프레임만 `keep/<시퀀스>/` 에 남긴 뒤 PNG 를 지운다.
-- 판정(대표 프레임, 0~255): 여닫이는 면마다 닫힘 대 열림 평균 차이(계획의 투영 상자 안) > 10 이면 움직임, 닫힘 대 끝 닫힘 ≤ 2 면
+  프리셋 `<맵 폴더>/MRQ_LevelBuilderRecord` 는 실행기가 만든다(30 fps, 해상도, 카메라 설정 `bRenderAllCameras`, Deferred 패스, PNG,
+  MP4 `MoviePipelineMP4EncoderOutput`, 파일 이름 `{sequence_name}/{camera_name}/{sequence_name}.{frame_number}`). 카메라 폴더는
+  여닫이가 정확히 `push`·`pull` 둘(시퀀스 카메라 바인딩 이름), 회전이 하나여야 하고, 카메라마다 PNG 수·MP4 하나를 본다.
+  MP4 는 여닫이 `videos/cameras/open_<ID>_<사례>_<카메라>.mp4`, 회전 `videos/<방>_turn.mp4` 로 옮기고, 대표 프레임만
+  `keep/<시퀀스>/<카메라>.<구간>.png` 에 남긴 뒤 PNG 를 지운다.
+  - 좌우 합성(왼쪽 `push`, 오른쪽 `pull` → `videos/open_<ID>_<사례>.mp4`)은 공간 파이프라인 `lb.py <id> record` 가 커맨드릿 뒤에 한다.
+    에디터 Tools 메뉴 녹화는 합성을 부르지 않아 카메라별 영상까지만 나온다.
+- 판정(대표 프레임, 0~255): 여닫이는 면(카메라)마다 닫힘 대 열림 평균 차이(계획의 투영 상자 안) > 10 이면 움직임, 닫힘 대 끝 닫힘 ≤ 2 면
   제자리 복귀, 계획의 `full` 이고 투영 상자가 화면 안이면 전체 보임. 모든 대표 프레임의 색 점(분홍 R>G+60·B>G+40, 초록 G>R+60·G>B+60)이 0.
 - 결과: `<out>/levelbuilder/levelbuilder_bench.json`·`levelbuilder_record.json`, `videos/`, `keep/`, `logs/`. 실행기는 `<out>/levelbuilder/`
   안에만 쓰고 지운다. `<out>` 이 비었거나 드라이브 루트면 거부하고, 명령행 값에 `"`·줄바꿈·끝 `\` 가 있으면 거부한다.

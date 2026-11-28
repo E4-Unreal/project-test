@@ -7,6 +7,7 @@
 #   "numpy>=2.0",
 #   "pillow>=10.0",
 #   "matplotlib>=3.9",
+#   "imageio-ffmpeg>=0.5",
 # ]
 # ///
 """공간 하나를 블렌더·언리얼 단계로 실행(창 없이), 단계별 결과 JSON 의 ok·nonce 로 판정.
@@ -17,6 +18,7 @@
 - bench-report: 측정 없이 bench_runs.json 으로 보고서만(결과가 같으면 다시 그리지 않음)
 - bench-seq·record: 언리얼 테스트 실행기(LevelBuilderTest 커맨드릿)를 부르는 얇은 진입점. 측정·녹화·판정은 플러그인 C++,
   bench 가 만든 시퀀스·계획(results/bench_plan.json)을 쓴다. 결과 results/levelbuilder/levelbuilder_{bench,record}.json
+  - record 뒤 여닫이 카메라 영상(push·pull)을 좌우로 붙여 videos/open_<ID>_<사례>.mp4(lb_bench/video.py, 증분)
 - 입력: spaces/<id>/{floorplan,scene,expect}.yaml, 생성물: build/<id>/(parts.blend, fbx/, results/, shots/, logs/)
 - 에디터·블렌더 종료 코드는 판정에 쓰지 않음(언리얼 139 등). 단계 시작 전 결과 JSON 삭제, nonce 대조
 - 언리얼 단계는 에디터 로그의 재질 사용 플래그(bUsedWith…) 경고가 1건이라도 있으면 실패, 그 밖의 Warning·Error 줄 수는 요약
@@ -43,6 +45,7 @@ from lb_bench.config import BenchConfig, ConfigError
 from lb_bench.plan import BenchPlan, plan_hash
 from lb_bench.report import BenchReport
 from lb_bench.runner import BenchRunner, RunnerError, write_json_atomic
+from lb_bench.video import compose_all, pairs_from_report
 
 EXIT_OK = 0
 EXIT_FAILED = 1
@@ -453,6 +456,17 @@ def levelbuilder_test(args: argparse.Namespace, build_dir: Path, command: str) -
     }
 
 
+def compose_videos(args: argparse.Namespace, build_dir: Path) -> dict:
+    """녹화 결과의 여닫이 카메라 영상 → 좌우 합성(왼쪽 push, 오른쪽 pull). 녹화 판정과 별개로 영상이 있는 사례만"""
+    root = build_dir / "results" / "levelbuilder"
+    report = read_json(root / "levelbuilder_record.json") or {}
+    pairs = pairs_from_report(report, root / "videos")
+    return {
+        **compose_all(pairs, root / "videos", force=args.force, jobs=args.jobs),
+        "pairs": len(pairs),
+    }
+
+
 REPORT_SOURCES = ("report.py", "quality.py")
 
 
@@ -569,10 +583,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--force",
         action="store_true",
-        help="bench-report: 결과가 같아도 보고서를 다시 그림",
+        help="bench-report·record: 결과가 같아도 보고서·합성 영상을 다시 만듦",
     )
     parser.add_argument(
-        "--jobs", "-j", type=int, default=4, help="보고서 화질 계산 스레드 수"
+        "--jobs", "-j", type=int, default=4, help="보고서 화질 계산·영상 합성 스레드 수"
     )
     parser.add_argument(
         "--timeout", type=float, default=1800.0, help="단계별 제한 시간(s)"
@@ -614,6 +628,8 @@ def main(argv: list[str] | None = None) -> int:
                 report["steps"][args.command] = levelbuilder_test(
                     args, build_dir, args.command
                 )
+                if args.command == "record":
+                    report["steps"]["compose"] = compose_videos(args, build_dir)
             for step in steps_for(args.command):
                 report["steps"][step] = run_step(step, args, space_dir, build_dir)
                 if not report["steps"][step]["ok"]:

@@ -69,6 +69,12 @@ namespace LevelBuilderTestLogic
 	/** 영상 이름: 여닫이 open_<ID>_<사례>(사례가 없으면 open_<ID>), 회전 <방>_turn */
 	FString VideoName(const FString& SequenceName);
 
+	/** 여닫이 카메라(면) 이름 = 시퀀스 카메라 바인딩 이름 = MRQ {camera_name}: push(카메라 컷, 화면 좌우 = 부품 이름 좌우)·pull */
+	TArray<FString> OpeningCameras();
+
+	/** 여닫이 카메라별 영상 이름: <영상 이름>_<카메라> */
+	FString CameraVideoName(const FString& SequenceName, const FString& Camera);
+
 	/**
 	 * 여닫이 움직임 차이: max(닫힘 대 여는 중, 닫힘 대 열림). 둘 다 없으면(음수) -1.
 	 * 미닫이 동시 열기는 끝까지 열면 두 짝이 자리를 바꿔 열림이 닫힘과 비슷하므로 여는 중(가운데에서 겹친 순간)도 본다

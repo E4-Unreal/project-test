@@ -13,6 +13,7 @@
 #include "Misc/FileHelper.h"
 #include "Misc/PackageName.h"
 #include "Misc/Paths.h"
+#include "MoviePipelineCameraSetting.h"
 #include "MoviePipelineDeferredPasses.h"
 #include "MoviePipelineImageSequenceOutput.h"
 #include "MoviePipelineOutputSetting.h"
@@ -337,11 +338,14 @@ bool ULevelBuilderTestRunner::EnsureRecordPreset(const FLevelBuilderTestOptions&
 	}
 	auto* Output = Cast<UMoviePipelineOutputSetting>(Config->FindOrAddSettingByClass(UMoviePipelineOutputSetting::StaticClass()));
 	Output->OutputDirectory.Path = OutRoot(Options) / TEXT("frames");
-	Output->FileNameFormat = TEXT("{sequence_name}/{sequence_name}.{frame_number}");
+	// 카메라마다 폴더: 여닫이는 push·pull 두 대를 같은 순간에 찍는다(모든 카메라 렌더), 회전은 한 대
+	Output->FileNameFormat = TEXT("{sequence_name}/{camera_name}/{sequence_name}.{frame_number}");
 	Output->OutputResolution = FIntPoint(Options.ResX, Options.ResY);
 	Output->bUseCustomFrameRate = true;
 	Output->OutputFrameRate = FFrameRate(Options.Fps, 1);
 	Output->bOverrideExistingOutput = true;
+	auto* Camera = Cast<UMoviePipelineCameraSetting>(Config->FindOrAddSettingByClass(UMoviePipelineCameraSetting::StaticClass()));
+	Camera->bRenderAllCameras = true;
 	Config->FindOrAddSettingByClass(UMoviePipelineDeferredPassBase::StaticClass());
 	Config->FindOrAddSettingByClass(UMoviePipelineImageSequenceOutput_PNG::StaticClass());
 	// MP4 출력 공개 헤더가 비공개 헤더를 포함해 직접 쓸 수 없으므로 클래스 경로로 불러온다
@@ -370,6 +374,7 @@ TSharedPtr<FJsonObject> ULevelBuilderTestRunner::RecordOne(const FLevelBuilderTe
 	const FString Root = OutRoot(Options);
 	const FString Frames = Root / TEXT("frames") / Seq.Name;
 	IFileManager::Get().DeleteDirectory(*Frames, false, true); // 실행기 출력 폴더 안에서만 지운다
+	IFileManager::Get().DeleteDirectory(*(Root / TEXT("keep") / Seq.Name), false, true); // 옛 면 이름 대표 프레임이 남지 않게
 	const FString Log = Root / TEXT("logs") / FString::Printf(TEXT("record_%s.log"), *Seq.Name);
 	const FString Params = FString::Join(TArray<FString>{
 		Quote(ProjectFile()), ObjectPath(Options.Map), TEXT("-game"),
@@ -386,37 +391,64 @@ TSharedPtr<FJsonObject> ULevelBuilderTestRunner::RecordOne(const FLevelBuilderTe
 	Row->SetNumberField(TEXT("seconds"), FMath::RoundToDouble((FPlatformTime::Seconds() - T0) * 10.0) / 10.0);
 	Row->SetStringField(TEXT("log"), Log);
 
-	TArray<FString> Pngs;
-	IFileManager::Get().FindFiles(Pngs, *(Frames / TEXT("*.png")), true, false);
+	// 카메라 폴더: 여닫이는 push·pull 두 대(MRQ 모든 카메라 렌더), 회전은 한 대
+	const bool bOpening = !Seq.OpeningId.IsEmpty();
+	TArray<FString> Cameras;
+	IFileManager::Get().FindFiles(Cameras, *(Frames / TEXT("*")), false, true);
+	Cameras.Sort();
 	const int32 Expected = FMath::RoundToInt(Seq.Duration * Options.Fps);
-	Row->SetNumberField(TEXT("png_frames"), Pngs.Num());
 	Row->SetNumberField(TEXT("expected_frames"), Expected);
-	TArray<FString> Mp4s;
-	IFileManager::Get().FindFilesRecursive(Mp4s, *Frames, TEXT("*.mp4"), true, false);
-	if (Mp4s.Num() == 1)
+	TArray<FString> Errors;
+	TArray<FString> Want = OpeningCameras();
+	Want.Sort();
+	if (bOpening ? Cameras != Want : Cameras.Num() != 1)
 	{
-		const FString Video = Root / TEXT("videos") / (VideoName(Seq.Name) + TEXT(".mp4"));
-		IFileManager::Get().Move(*Video, *Mp4s[0], true, true);
-		Row->SetStringField(TEXT("video"), Video);
+		Errors.Add(FString::Printf(TEXT("cameras [%s], expected %s"), *FString::Join(Cameras, TEXT(",")),
+			bOpening ? *FString::Join(Want, TEXT(",")) : TEXT("one")));
 	}
-	if (Pngs.Num() < Expected || Mp4s.Num() != 1)
+	TSharedPtr<FJsonObject> CameraRows = MakeShared<FJsonObject>();
+	for (const FString& Cam : Cameras)
 	{
-		Row->SetStringField(TEXT("error"), FString::Printf(TEXT("frames %d/%d, mp4 %d (exit %d), log %s"), Pngs.Num(), Expected, Mp4s.Num(), Code, *Log));
+		const FString Dir = Frames / Cam;
+		TArray<FString> Pngs, Mp4s;
+		IFileManager::Get().FindFiles(Pngs, *(Dir / TEXT("*.png")), true, false);
+		IFileManager::Get().FindFilesRecursive(Mp4s, *Dir, TEXT("*.mp4"), true, false);
+		TSharedPtr<FJsonObject> C = MakeShared<FJsonObject>();
+		C->SetNumberField(TEXT("png_frames"), Pngs.Num());
+		C->SetNumberField(TEXT("mp4"), Mp4s.Num());
+		if (Mp4s.Num() == 1)
+		{
+			const FString Video = bOpening ? Root / TEXT("videos") / TEXT("cameras") / (CameraVideoName(Seq.Name, Cam) + TEXT(".mp4"))
+				: Root / TEXT("videos") / (VideoName(Seq.Name) + TEXT(".mp4"));
+			IFileManager::Get().Move(*Video, *Mp4s[0], true, true);
+			C->SetStringField(TEXT("video"), Video);
+			if (!bOpening)
+			{
+				Row->SetStringField(TEXT("video"), Video);
+			}
+		}
+		if (Pngs.Num() < Expected || Mp4s.Num() != 1)
+		{
+			Errors.Add(FString::Printf(TEXT("%s frames %d/%d, mp4 %d"), *Cam, Pngs.Num(), Expected, Mp4s.Num()));
+		}
+		CameraRows->SetObjectField(Cam, C);
+	}
+	Row->SetObjectField(TEXT("cameras"), CameraRows);
+	if (!Errors.IsEmpty())
+	{
+		Row->SetStringField(TEXT("error"), FString::Printf(TEXT("%s (exit %d), log %s"), *FString::Join(Errors, TEXT("; ")), Code, *Log));
 		IFileManager::Get().DeleteDirectory(*Frames, false, true);
 		return Row;
 	}
 
-	// 대표 프레임: 여닫이는 면·구간 가운데(계획), 회전은 마커 구간 가운데
+	// 대표 프레임: 여닫이는 구간 가운데(계획 frames_s, 면 공통), 회전은 마커 구간 가운데. 카메라마다 <카메라>.<구간>
 	TArray<TPair<FString, double>> Picks;
 	const TSharedPtr<FJsonObject>* FramesS = nullptr;
 	if (Seq.Plan.IsValid() && Seq.Plan->TryGetObjectField(TEXT("frames_s"), FramesS))
 	{
-		for (const auto& Face : (*FramesS)->Values)
+		for (const auto& Part : (*FramesS)->Values)
 		{
-			for (const auto& Part : Face.Value->AsObject()->Values)
-			{
-				Picks.Add({Face.Key + TEXT(".") + Part.Key, Part.Value->AsNumber()});
-			}
+			Picks.Add({Part.Key, Part.Value->AsNumber()});
 		}
 	}
 	else
@@ -435,28 +467,32 @@ TSharedPtr<FJsonObject> ULevelBuilderTestRunner::RecordOne(const FLevelBuilderTe
 	int32 W = 0, H = 0;
 	int32 Dots = 0;
 	TSharedPtr<FJsonObject> Kept = MakeShared<FJsonObject>();
-	for (const auto& Pick : Picks)
+	for (const FString& Cam : Cameras)
 	{
-		const int32 Frame = FMath::RoundToInt(Pick.Value * Options.Fps);
-		const FString Src = Frames / FString::Printf(TEXT("%s.%04d.png"), *Seq.Name, Frame);
-		const FString Dst = Root / TEXT("keep") / Seq.Name / (Pick.Key + TEXT(".png"));
-		TArray<FColor> Px;
-		if (!LoadPng(Src, Px, W, H) || IFileManager::Get().Copy(*Dst, *Src) != COPY_OK)
+		for (const auto& Pick : Picks)
 		{
-			Row->SetStringField(TEXT("error"), FString::Printf(TEXT("representative frame %s missing"), *Src));
-			bOutJudgeOk = false;
-			continue;
+			const FString Key = Cam + TEXT(".") + Pick.Key;
+			const int32 Frame = FMath::RoundToInt(Pick.Value * Options.Fps);
+			const FString Src = Frames / Cam / FString::Printf(TEXT("%s.%04d.png"), *Seq.Name, Frame);
+			const FString Dst = Root / TEXT("keep") / Seq.Name / (Key + TEXT(".png"));
+			TArray<FColor> Px;
+			if (!LoadPng(Src, Px, W, H) || IFileManager::Get().Copy(*Dst, *Src) != COPY_OK)
+			{
+				Row->SetStringField(TEXT("error"), FString::Printf(TEXT("representative frame %s missing"), *Src));
+				bOutJudgeOk = false;
+				continue;
+			}
+			Dots += CountColorDots(Px);
+			Kept->SetStringField(Key, Dst);
+			Images.Add(Key, MoveTemp(Px));
 		}
-		Dots += CountColorDots(Px);
-		Kept->SetStringField(Pick.Key, Dst);
-		Images.Add(Pick.Key, MoveTemp(Px));
 	}
 	IFileManager::Get().DeleteDirectory(*Frames, false, true); // 대표 프레임만 남긴다
 	Row->SetObjectField(TEXT("frames"), Kept);
 	Row->SetNumberField(TEXT("color_dots"), Dots);
 	bOutJudgeOk &= Dots == 0;
 
-	if (!Seq.OpeningId.IsEmpty())
+	if (bOpening)
 	{
 		Row->SetStringField(TEXT("opening"), Seq.OpeningId);
 		Row->SetStringField(TEXT("case"), Seq.Case);
@@ -467,7 +503,7 @@ TSharedPtr<FJsonObject> ULevelBuilderTestRunner::RecordOne(const FLevelBuilderTe
 		const bool bHasPlan = Seq.Plan.IsValid() && Seq.Plan->TryGetObjectField(TEXT("faces"), PlanFaces);
 		const double MovedMin = bHasPlan ? Seq.Plan->GetNumberField(TEXT("moved_min")) : DefaultMovedMin;
 		const double ReturnMax = bHasPlan ? Seq.Plan->GetNumberField(TEXT("return_max")) : DefaultReturnMax;
-		for (const TCHAR* Face : {TEXT("open"), TEXT("back")})
+		for (const FString& Face : OpeningCameras())
 		{
 			FVector4 Uv(0, 0, 1, 1);
 			bool bFull = false;
@@ -487,7 +523,7 @@ TSharedPtr<FJsonObject> ULevelBuilderTestRunner::RecordOne(const FLevelBuilderTe
 			{
 				JudgeUv = FVector4((*Jb)[0]->AsNumber(), (*Jb)[1]->AsNumber(), (*Jb)[2]->AsNumber(), (*Jb)[3]->AsNumber());
 			}
-			const FString P = FString(Face) + TEXT(".");
+			const FString P = Face + TEXT(".");
 			const TArray<FColor>* Closed = Images.Find(P + TEXT("closed"));
 			const TArray<FColor>* Opening = Images.Find(P + TEXT("opening"));
 			const TArray<FColor>* Open = Images.Find(P + TEXT("open"));

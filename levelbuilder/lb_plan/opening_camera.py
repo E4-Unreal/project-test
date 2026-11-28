@@ -1,9 +1,12 @@
-"""개구부 여닫이 촬영 카메라(순수): 문·창마다 앞뒤 두 면(open: 열려 나가는 쪽, back: 반대쪽).
+"""개구부 여닫이 촬영 카메라(순수): 문·창마다 앞뒤 두 면.
+
+- push: 밀려 나가는 쪽(열리는 방향의 반대편)에 서서 열리는 방향을 봄. 부품 이름 좌우와 화면 좌우가 같음(창은 보통 실내)
+- pull: 열려 나오는 쪽에 서서 반대 방향을 봄
 
 - 보여야 할 범위: 틀 전체와 열린 문짝·창짝이 쓸고 지나가는 영역을 합친 경계 상자(언리얼 cm). 부품 동작을 Alpha 0~1 로
   몇 단계 계산해 합친다(유리는 붙은 본체와 같이 움직임)
 - 거리: 그 상자가 가로 시야각(기본 90°)·세로(16:9) 안에 여유 10 % 를 두고 다 들어오는 최소 거리.
-  open 면은 열린 부품이 카메라 쪽으로 다가오므로 상자가 카메라 앞 0.3 m 보다 가깝지 않게 더 물린다
+  pull 면은 열린 부품이 카메라 쪽으로 다가오므로 상자가 카메라 앞 0.3 m 보다 가깝지 않게 더 물린다
 - 높이·방향: 상자 중심 높이에서 상자 중심을 정면으로 본다(기울임 없음)
 - 공간이 모자라면(방 안 카메라가 맞은편 벽 여유를 넘음) 벽 앞 여유까지만 물리고 시야각을 최대 110° 까지 넓힌다.
   그래도 안 들어오면 full=False 와 이유를 남긴다(숨기지 않음)
@@ -26,7 +29,7 @@ ASPECT = 16 / 9
 FRAME_MARGIN = 0.10
 OPEN_GAP_CM = 30.0
 ALPHA_STEPS = (0.0, 0.25, 0.5, 0.75, 1.0)
-FACES = ("open", "back")
+FACES = ("push", "pull")
 
 
 @dataclass(frozen=True)
@@ -282,8 +285,10 @@ def face_view(model, unit, face: str, fov: float = FOV_DEG) -> OpeningView:
     box = swept_box(model, unit)
     center = tuple((box[i] + box[i + 3]) / 2 for i in range(3))
     od = open_direction_ue(model, unit)
-    d = od if face == "open" else (-od[0], -od[1])
-    gap = OPEN_GAP_CM if face == "open" else 0.0
+    if face not in FACES:
+        raise ValueError(f"개구부 {unit.ident} 면 {face!r} 미지원({'|'.join(FACES)})")
+    d = od if face == "pull" else (-od[0], -od[1])
+    gap = OPEN_GAP_CM if face == "pull" else 0.0
     dist = _need_distance(box, center, d, fov, gap)
     # 카메라가 선 쪽: 상자에서 d 로 조금 나간 점의 방(없으면 건물 밖)
     half = max(abs(box[3] - box[0]), abs(box[4] - box[1])) / 2
@@ -325,7 +330,7 @@ def face_view(model, unit, face: str, fov: float = FOV_DEG) -> OpeningView:
 
 
 def opening_views(model, fov: float = FOV_DEG) -> dict[str, dict[str, OpeningView]]:
-    """개구부 id → {open, back} 카메라"""
+    """개구부 id → {push, pull} 카메라"""
     return {
         oid: {f: face_view(model, u, f, fov) for f in FACES}
         for oid, u in sorted(model.units.items())

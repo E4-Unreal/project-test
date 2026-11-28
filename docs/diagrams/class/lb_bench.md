@@ -95,6 +95,17 @@ classDiagram
     +graph(path)
     +compare_sheets(folder)
   }
+  class Video {
+    <<module video>>
+    +pairs_from_report(report, videos_dir) list~Pair~
+    +compose_all(pairs, videos_dir, force, jobs) dict
+  }
+  class Pair {
+    +name: str
+    +left: Path
+    +right: Path
+    +out: Path
+  }
   class CameraBody {
     <<lb_plan.camera>>
     +radius: float
@@ -110,4 +121,5 @@ classDiagram
   BenchRunner ..> AptIni : ini 블록·복원
   BenchRunner ..> CsvProfile : 결과 해석
   BenchReport ..> Quality : 화질 지표
+  Video ..> Pair : push 왼쪽·pull 오른쪽 합성
 ```

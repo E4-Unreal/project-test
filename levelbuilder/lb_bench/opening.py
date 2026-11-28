@@ -5,13 +5,13 @@
   - 판정 상자(judge_box): 그 사례에서 움직이는 부품과 자식 유리만 쓸고 지나가는 상자를 면 카메라에 투영(고정 틀·칸 제외).
     카메라·전체 보임(screen_box)은 개구부 전체 상자
 
-- 타임라인 17 s: 예열 3 s → open 면 한 주기 7 s → back 면 한 주기 7 s
-  - 한 주기: 닫힘 1 s → 여는 중 2 s → 열림 1 s → 닫는 중 2 s → 닫힘 1 s
-  - 구동 액터 OpenAmount 키(LINEAR): open 면 3·4·6·7·9·10 s = 0·0·1·1·0·0, back 면 10·11·13·14·16·17 s = 0·0·1·1·0·0
-- 카메라 컷: 0~10 s open 면 카메라, 10~17 s back 면 카메라(lb_plan/opening_camera.py)
-- 구간 마커: warmup, <면>.closed·opening·open·closing·closed_end. 구간은 [마커 i, 마커 i+1), 마지막은 시퀀스 끝까지
-- 대표 프레임: 면마다 구간 가운데(닫힘 3.5·여는 중 5·열림 6.5·닫는 중 8·끝 닫힘 9.5 s, back 은 +7 s)
-- 판정 기준(실행기): 판정 상자 안 평균 화소 차이 max(닫힘 대 여는 중, 닫힘 대 열림) > 10/255 면 움직임
+- 타임라인 10 s: 예열 3 s → 한 주기 7 s(닫힘 1 → 여는 중 2 → 열림 1 → 닫는 중 2 → 끝 닫힘 1 s)
+  - 구동 액터 OpenAmount 키(LINEAR): 3·4·6·7·9·10 s = 0·0·1·1·0·0
+- 카메라 두 대(push·pull, lb_plan/opening_camera.py)가 같은 한 주기를 찍음: 카메라 컷은 0~끝 push 하나(실시간 측정은
+  push 만 그림), 녹화는 MRQ 모든 카메라 렌더로 두 카메라를 같은 순간에 찍고 좌우로 붙임(lb_bench/video.py)
+- 구간 마커: warmup, closed·opening·open·closing·closed_end(면 공통). 구간은 [마커 i, 마커 i+1), 마지막은 시퀀스 끝까지
+- 대표 프레임: 구간 가운데(닫힘 3.5·여는 중 5·열림 6.5·닫는 중 8·끝 닫힘 9.5 s), 카메라(면)마다
+- 판정 기준(실행기): 면마다 판정 상자 안 평균 화소 차이 max(닫힘 대 여는 중, 닫힘 대 열림) > 10/255 면 움직임
   (미닫이 All 은 끝까지 열면 두 짝이 자리를 바꿔 열림이 닫힘과 비슷하므로 여는 중도 봄),
   닫힘 대 끝 닫힘 ≤ 2/255 면 제자리 복귀
 """
@@ -22,7 +22,6 @@ import re
 from dataclasses import asdict
 
 from lb_plan.opening_camera import (
-    FACES,
     moving_parts,
     opening_views,
     project_box,
@@ -38,7 +37,7 @@ CYCLE = (
     ("closed_end", 1.0, 0.0),
 )
 CYCLE_S = sum(d for _, d, _ in CYCLE)
-TOTAL_S = WARMUP_S + CYCLE_S * len(FACES)
+TOTAL_S = WARMUP_S + CYCLE_S
 MOVED_MIN = 10.0  # 0~255
 RETURN_MAX = 2.0
 TAG_PREFIX = "Space.Elem:"
@@ -65,18 +64,16 @@ def opening_cases(unit) -> dict[str, list[str]]:
 
 
 def timeline() -> tuple[list, list, dict]:
-    """(OpenAmount 키 [[s, 값]], 마커 [[이름, s]], 대표 프레임 {면: {구간: s}})"""
+    """(OpenAmount 키 [[s, 값]], 마커 [[이름, s]], 대표 프레임 {구간: s}), 면 공통"""
     keys, markers, frames = [], [["warmup", 0.0]], {}
     t = WARMUP_S
-    for face in FACES:
-        frames[face] = {}
-        for name, dur, value in CYCLE:
-            markers.append([f"{face}.{name}", t])
-            frames[face][name] = t + dur / 2
-            if value is not None:
-                keys.append([t, value])
-                keys.append([t + dur, value])
-            t += dur
+    for name, dur, value in CYCLE:
+        markers.append([name, t])
+        frames[name] = t + dur / 2
+        if value is not None:
+            keys.append([t, value])
+            keys.append([t + dur, value])
+        t += dur
     # 겹치는 키(구간 경계) 하나로
     dedup = []
     for k in keys:
@@ -118,10 +115,6 @@ def opening_plans(model, folder: str, fov: float = 90.0) -> dict:
         out[oid] = {
             "target_tag": f"{TAG_PREFIX}{oid}",
             "total_s": TOTAL_S,
-            "cut_s": {
-                "open": [0.0, WARMUP_S + CYCLE_S],
-                "back": [WARMUP_S + CYCLE_S, TOTAL_S],
-            },
             "keys": keys,
             "markers": markers,
             "frames_s": frames,
