@@ -5,7 +5,8 @@
 - 계획: 렌더 설정 확정 + LevelBuilder 플러그인(2026-11-28 승인, 인계 파일 `test-levelbuilder-20261128-225601.md`)
 - 규칙 명세: 없음. 계약은 `Test/Plugins/LevelBuilder/Source/LevelBuilderRuntime/Public/LevelBuilderOpeningContract.h` 의 주석과
   계약 검사(`LevelBuilder.Contract.*`)가 대신한다.
-- 작업: 계획의 커밋 단위. T3 런타임·TestTools, T4 에디터 빌더, T7 여닫이 구동 액터, T8 테스트 실행기, T9 부품별 여닫기.
+- 작업: 계획의 커밋 단위. T3 런타임·TestTools, T4 에디터 빌더, T7 여닫이 구동 액터, T8 테스트 실행기, T9 부품별 여닫기,
+  T10 구동 액터 자세 사건, T11 실행기 자세 판정.
 
 ## 결정
 
@@ -20,6 +21,7 @@
 | ALevelBuilderTestDoubleOpening | 액터 | LevelBuilderTestTools | 테스트 대역: 액터가 직접 구현한 경우. UCLASS 라 `#if WITH_DEV_AUTOMATION_TESTS` 로 감쌀 수 없어 DeveloperTool 모듈에 둔다(출시 빌드 제외) | - | T3 | - |
 | FLevelBuilderTestWorld | 구조체 | LevelBuilderTestTools | 맵 없는 테스트 게임 월드(BeginPlay·틱). 런타임·에디터·계약 테스트가 함께 쓴다 | - | T3 | - |
 | ALevelBuilderOpeningDriver | 액터 | LevelBuilderTestTools | 여닫이 테스트 시퀀스 구동(시퀀서가 OpenAmount 키, 태그로 찾은 대상에 계약으로 전달). 테스트 전용이라 DeveloperTool, 시퀀스 Spawnable | - | T7 | - |
+| FLevelBuilderDriverPoseEvent | 구조체 | LevelBuilderTestTools | 구동 액터가 남기는 부품 자세 사건(open·return·missing, 기준 대비 cm·도). 값으로 테스트에서 조회하고 같은 내용을 로그 표지로 남긴다 | - | T10 | - |
 | UOpeningBlueprintBuilder | UObject | LevelBuilderEditor | 상태를 가진 빌더(빌드 한 번에 객체 하나). 단계는 protected virtual 이라 게임이 상속해 바꾼다. 나중의 에디터 화면이 만들어 부르도록 Blueprintable | - | T4 | - |
 | ULevelBuilder | UObject | LevelBuilderEditor | 레벨 빌더(임포트 → 건물 원본 레벨 → PLA → 문·창 BP → 공간 레벨). 문·창은 UOpeningBlueprintBuilder 에 맡긴다 | - | T4 | - |
 | ULevelBuilderSettings | UObject | LevelBuilderEditor | 프로젝트 설정(UDeveloperSettings): 문·창 부모 클래스와 구현 컴포넌트 기본값 | - | T4 | - |
@@ -60,3 +62,5 @@
 - 2026-11-29 T9: 부품별 여닫기. ILevelBuilderOpening 에 SetPartOpenAmount·GetPartOpenAmount(BlueprintNativeEvent) 추가,
   기본 컴포넌트·대역이 움직이는 부품마다 열린 정도를 둔다. 도우미 SetActorPartOpenAmount·GetActorPartOpenAmount,
   구동 액터 TargetPart. 새 타입은 없다(기존 행 그대로).
+- 2026-11-29 T10: 구동 액터 자세 사건(FLevelBuilderDriverPoseEvent, 로그 표지 LEVELBUILDER_DRIVER_POSE, GetPoseEvents).
+  제자리 복귀를 화소가 아니라 부품 자세로 판정하려고(PC·품질 설정과 무관) 구동 액터가 0·1 에 닿은 틱의 상대 변환을 기준과 비교한다.
