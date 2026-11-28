@@ -7,6 +7,7 @@
 - 결과: SPACE_BUILD_DIR/results/check.json. ok 는 failures 가 비었을 때만 true
 """
 
+import math
 import os
 import sys
 import time
@@ -222,16 +223,22 @@ def check_env_lights(failures: list) -> dict:
 RENDER_CVARS = {
     # Lumen 하드웨어 레이 트레이싱 끔: 켜면 올려다본 천장 가운데 어두운 사각 얼룩·회전 잔상(ghost 진단으로 확인)
     "r.Lumen.HardwareRayTracing": 0,
+    # 내부 해상도 50 %·모션 블러 끔(2026-11-28 bench 결정, [SystemSettings])
+    "r.ScreenPercentage": 50.0,
+    "r.MotionBlurQuality": 0,
 }
 
 
 def check_render_cvars(failures: list) -> dict:
-    """프로젝트 렌더 설정(DefaultEngine.ini) 적용 값"""
+    """프로젝트 렌더 설정(DefaultEngine.ini) 적용 값. 기대값이 float 면 float cvar 로 읽는다"""
     out = {}
     for cv, want in RENDER_CVARS.items():
-        got = unreal.SystemLibrary.get_console_variable_int_value(cv)
+        if isinstance(want, float):
+            got = unreal.SystemLibrary.get_console_variable_float_value(cv)
+        else:
+            got = unreal.SystemLibrary.get_console_variable_int_value(cv)
         out[cv] = got
-        if got != want:
+        if not math.isclose(got, want, abs_tol=1e-3):
             failures.append(f"렌더 설정 {cv}={got} ≠ {want}(DefaultEngine.ini)")
     return out
 

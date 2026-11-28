@@ -36,6 +36,7 @@ NAMED_VARIANTS: dict[str, tuple[dict, dict]] = {
         },
     ),
     "lumen_off": ({}, {"r.DynamicGlobalIlluminationMethod": "0"}),  # 진단 전용
+    "nomb": ({}, {"r.MotionBlurQuality": "0"}),  # 모션 블러 끔
     # 품질 설정 후보(Epic → High 값). 확장성 그룹 명령(sg.*)은 쓰지 않음: 게임이 끝날 때 GameUserSettings.ini 에
     # 저장돼 다음 실행과 사용자 설정까지 바뀜(2026-11-28 bench 로그). 그 단계의 개별 cvar 를 직접 줌
     "smrt4": (
