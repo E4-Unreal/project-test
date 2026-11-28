@@ -27,7 +27,9 @@
 | `lb_bench/quality.py` | 화질 지표(numpy SSIM·PSNR·저하율) |
 | `lb_bench/runner.py` | 해상도 × 판 실행, 출력 모으기, ini 쓰기·복원(백업), 판마다 결과 저장·재개 |
 | `lb_bench/report.py` | 가성비 판정, 배율 적용 확인, 그래프·비교 이미지 |
-| `unreal/lb_bench_sequence.py` | 에디터 Python: 계획 JSON 대로 벤치 시퀀스·벤치 맵·고정 카메라만 만듦 |
+| `unreal/lb_bench_sequence.py` | 에디터 Python: 계획 JSON 대로 벤치 시퀀스(회전·여닫이, 구간 마커)·벤치 맵·고정 카메라만 만듦 |
+| `lb_plan/opening_camera.py` | 개구부 여닫이 촬영 카메라(앞뒤 두 면, 열린 부품까지 담는 거리, 공간 부족 시 시야각 확대, 건물 밖 여유) |
+| `lb_bench/opening.py` | 여닫이 시퀀스 계획(17 s 타임라인, OpenAmount 키, 마커, 대표 프레임, 판정 기준) |
 | `lb.py` | 단계 실행(창 없이), 결과 JSON 판정, bench·bench-report 진입 |
 
 `lb_plan` 은 PyYAML 만 쓰는 순수 패키지라 블렌더(3.13)·언리얼(3.11)·pytest 가 같은 코드를 읽는다.
@@ -185,6 +187,15 @@ uvx --with pytest-xdist --with pyyaml==6.0.3 --with psutil --with numpy --with p
   - 플러그인 기본 설정 `APT.DynamicRes.LockedScreenPercentage=60` 은 `-AutomatedPerfTest.LockDynamicRes` 를 줄 때만
     걸린다(안 줌).
   - 이전 방식에서 버린 것: 무비 캡처(고정 시간 간격에 GPU 2 배, 사진에 색 점), OS 화면 캡처(창 필요).
+- 여닫이 테스트 시퀀스(`LS_<Asset>_Bench_Open_<ID>`, 열리는 개구부마다, `bench` 준비 때 함께 만듦): 예열 3 s → open 면 7 s →
+  back 면 7 s(한 주기: 닫힘 1 → 여는 중 2 → 열림 1 → 닫는 중 2 → 닫힘 1 s). 시퀀스가 구동 액터(`LevelBuilderOpeningDriver`,
+  TestTools 모듈, Spawnable)의 `OpenAmount` 에 키를 달고, 구동 액터가 `Space.Elem:<ID>` 태그 액터에 계약으로 전한다.
+  - 카메라(`lb_plan/opening_camera.py`): 면마다 상자 중심 높이에서 정면, 틀과 열린 문짝·창짝이 쓸고 지나가는 상자가 시야각 90°
+    (16:9) 안에 여유 10 % 로 다 들어오는 최소 거리. open 면은 상자가 카메라 앞 0.3 m 보다 가깝지 않게 더 물린다. 방 안에서
+    공간이 모자라면 벽 앞 여유까지만 물리고 시야각을 최대 110° 까지 넓히며, 그래도 안 되면 `full: false` 와 이유를 남긴다.
+    건물 밖 카메라는 벽 바깥면(중심선 ± 두께/2)·건물 외곽에서 여유 반경 0.12 m 이상이어야 한다. dt-space 는 7개 개구부의
+    두 면 모두 90° 로 전체가 보인다.
+  - 측정·녹화는 언리얼 테스트 실행기(`LevelBuilderTest` 커맨드릿)가 한다. 계획은 `results/bench_plan.json` 의 `openings`.
 - 멈춘 직후 FPS 저하(2026-11-28 확인): 멈춘 뒤 6 s 동안 0.5 s 묶음 FPS 가 평평하다(회복 없음). 커지는 것은 Lights 패스이고
   회전하는 동안 늘어 멈춘 방향에서 그대로다. 다시 계산하는 비용이 아니라 멈춘 시선 방향의 조명 영향 범위 차이다.
 - 기본 내부 해상도: 1080p 창은 엔진 기본(디스플레이 해상도 기준)으로 약 75 % 로 그리고 720p 는 100 % 로 그린다
@@ -254,6 +265,10 @@ uvx --with pytest-xdist --with pyyaml==6.0.3 --with psutil --with numpy --with p
   - **판 의미 변화:** 이날부터 `spNN` 판은 `r.ScreenPercentage` 만 덮으므로 모두 블러 끔 상태로 잰다. 이름 있는 판(`current`·`nomb`·
     `tsr100` 등)은 배율을 덮지 않아 50 % 로 잰다. 위의 1부 표·내부 해상도 표는 블러 켬·기본 배율 기준이다.
     같은 조건의 기준은 1부 `sp50+nomb` 회전 FPS: R01 정면 37.3·올려다봄 42.6, R02 42.5·45.6.
+- PLA 전환 전후(2026-11-29, 1080p sp50·블러 끔, 각 1판): 회전 시퀀스 구간 14곳 중 12곳이 올랐다(+0.7~4.1 %),
+  R02 정면 정지·회전은 −1.1·−0.9 %. 고정 카메라 4대는 모두 내렸다(−0.8~−3.6 %, R02 정면 43.9 → 42.3). 회전 FPS 는 R01 정면
+  36.9 → 37.4·올려다봄 41.7 → 43.4, R02 42.8 → 42.4·44.8 → 45.4 로, 1부 `sp50+nomb`(37.3·42.6·42.5·45.6)와 같은 수준이다.
+  한 판씩이라 판끼리 흔들림(블러 끔 2판 0.2~1.5 %)보다 큰 차이인지는 가리지 못했다.
 - 옛 무비 캡처(`-MovieSceneCaptureType`, 고정 시간 간격)의 분홍·초록 색 점은 캡처 경로 문제다. 같은 장면의 실시간 사진 129장은
   모두 0개였고, 무비 캡처는 정지 127~353개·회전 1만 6천~6만 개였다(블러·TSR 이 크게 번지게 함). 같은 시퀀스를 Movie Render
   Queue 로 렌더하면 블러·TSR 을 켠 채 0개다.

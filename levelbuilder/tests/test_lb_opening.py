@@ -1,0 +1,133 @@
+"""개구부 여닫이 카메라·시퀀스 계획 테스트.
+
+기대값은 계획의 수치(타임라인 17 s, 키 시각, 여유 10 %, 최소 0.3 m, 시야각 90~110°)와 expect.yaml 의 열림 방위,
+도면 리터럴(W4 중심선 x 0, 두께 0.2)이다.
+"""
+
+import sys
+from pathlib import Path
+
+import pytest
+import yaml
+
+PIPELINE = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(PIPELINE))
+from lb_bench import opening
+from lb_plan import opening_camera as oc
+from lb_plan.model import build_model
+
+DT = PIPELINE.parent / "spaces" / "dt-space"
+EXPECT = yaml.safe_load((DT / "expect.yaml").read_text(encoding="utf-8"))
+UE_DIR = {"north": (0, -1), "south": (0, 1), "east": (1, 0), "west": (-1, 0)}
+EDGE = 0.5 - 0.5 / 1.1  # 여유 10 % 일 때 화면 가장자리(0.0455)
+
+
+@pytest.fixture(scope="module")
+def dt():
+    return build_model(DT)
+
+
+@pytest.fixture(scope="module")
+def views(dt):
+    return oc.opening_views(dt)
+
+
+def test_all_faces_fully_visible(views):
+    # 계획 검증: 7개 개구부의 두 면 모두 "전체 보임"
+    assert sorted(views) == ["D1", "D2", "D3", "N1", "N2", "N3", "N4"]
+    for oid, faces in views.items():
+        for face, v in faces.items():
+            assert v.full, (oid, face, v.reason)
+            u0, v0, u1, v1 = v.screen_box
+            assert 0 <= u0 < u1 <= 1 and 0 <= v0 < v1 <= 1, (oid, face)
+            # 최소 거리: 가로나 세로 한쪽이 여유 10 % 가장자리에 닿는다
+            assert min(u0, v0) == pytest.approx(EDGE, abs=2e-3), (oid, face)
+            assert v.fov == 90.0
+
+
+def test_open_face_on_open_side(dt, views):
+    # open 면 카메라는 열려 나가는 방위 쪽(문 open_side, 창 window_out_side)에 선다
+    sides = {**EXPECT["open_side"], **EXPECT["window_out_side"]}
+    for oid, side in sides.items():
+        v = views[oid]["open"]
+        box = v.box_ue
+        center = ((box[0] + box[3]) / 2, (box[1] + box[4]) / 2)
+        dx, dy = UE_DIR[side]
+        assert (v.eye_ue[0] - center[0]) * dx + (v.eye_ue[1] - center[1]) * dy > 0, oid
+        back = views[oid]["back"]
+        assert (back.eye_ue[0] - center[0]) * dx + (
+            back.eye_ue[1] - center[1]
+        ) * dy < 0, oid
+
+
+def test_open_face_keeps_gap(dt, views):
+    # 열린 부품(상자)이 카메라 앞 0.3 m 보다 가깝지 않다
+    for oid, faces in views.items():
+        v = faces["open"]
+        b = v.box_ue
+        d = oc.open_direction_ue(dt, dt.units[oid])
+        nearest = max(
+            (x - (b[0] + b[3]) / 2) * d[0] + (y - (b[1] + b[4]) / 2) * d[1]
+            for x in (b[0], b[3])
+            for y in (b[1], b[4])
+        )
+        assert v.distance_cm - nearest >= 30.0 - 1e-6, oid
+
+
+def test_swept_box_includes_open_leaf(dt):
+    # 문짝(0.75 m)이 90° 열려 쓸고 지나가는 영역까지 상자에 든다: D1 은 북쪽(UE −y)으로 0.75 m 가까이 나간다
+    box = oc.swept_box(dt, dt.units["D1"])
+    wall_y = -701.5  # W5 중심선 y 7.015 m
+    assert wall_y - box[1] > 70.0
+
+
+def test_outside_clearance_uses_outer_face(dt):
+    # W4 는 중심선 x 0, 두께 0.2 → 바깥면 x −0.1. 벽 속(x −0.05)은 거부, 바깥면에서 0.12 m 넘게 떨어지면 통과
+    assert oc.outside_clearance(dt, (-0.05, 5.0, 1.5))
+    assert oc.outside_clearance(dt, (-0.2, 5.0, 1.5))  # 바깥면에서 0.10 m
+    assert oc.outside_clearance(dt, (-0.5, 5.0, 1.5)) == []
+    assert oc.footprint(dt) == pytest.approx((-0.1, -0.1, 9.63, 10.05))
+
+
+def test_space_limit_widens_fov(dt):
+    # 좁은 시야각(20°)을 원하면 방 안 카메라는 벽 앞 여유까지만 물리고 시야각을 넓힌다(최대 110°)
+    v = oc.face_view(dt, dt.units["D1"], "open", fov=20.0)
+    assert v.room == "R01"
+    assert 20.0 < v.fov <= oc.MAX_FOV_DEG
+    assert v.full, v.reason
+    eye_m = (v.eye_ue[0] / 100, -v.eye_ue[1] / 100)
+    assert 9.97 - eye_m[1] == pytest.approx(
+        0.12, abs=0.03
+    )  # R01 북쪽 벽 앞 여유 반경 근처
+
+
+def test_timeline_literals():
+    keys, markers, frames = opening.timeline()
+    assert keys == [
+        [3.0, 0.0], [4.0, 0.0], [6.0, 1.0], [7.0, 1.0], [9.0, 0.0], [10.0, 0.0],
+        [11.0, 0.0], [13.0, 1.0], [14.0, 1.0], [16.0, 0.0], [17.0, 0.0],
+    ]  # fmt: skip
+    assert opening.TOTAL_S == 17.0
+    assert [m[1] for m in markers] == [0, 3, 4, 6, 7, 9, 10, 11, 13, 14, 16]
+    assert markers[1][0] == "open.closed" and markers[6][0] == "back.closed"
+    assert frames["open"] == {
+        "closed": 3.5,
+        "opening": 5.0,
+        "open": 6.5,
+        "closing": 8.0,
+        "closed_end": 9.5,
+    }
+    assert frames["back"]["closed_end"] == 16.5
+
+
+def test_bench_plan_has_openings(dt):
+    from lb_bench.config import BenchConfig
+    from lb_bench.plan import BenchPlan
+
+    plan = BenchPlan.from_model(dt, BenchConfig.load(DT)).to_json()
+    assert sorted(plan["openings"]) == sorted(dt.units)
+    d1 = plan["openings"]["D1"]
+    assert d1["sequence"] == "/Game/Spaces/DtSpace/Bench/LS_DtSpace_Bench_Open_D1"
+    assert d1["target_tag"] == "Space.Elem:D1"
+    assert set(d1["faces"]) == {"open", "back"}
+    assert all(r["markers"][0] == ["warmup", 0.0] for r in plan["rooms"].values())

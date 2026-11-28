@@ -139,5 +139,6 @@ UnrealEditor-Cmd Test/Test.uproject -ExecCmds="Automation RunTests LevelBuilder.
 
 - `LevelBuilder.Runtime.*`: 동작 계산, 구현체 찾기, 기본 컴포넌트(즉시·보간·없는 부품), 도우미가 계약으로만 부르는지(대역)
 - `LevelBuilder.Contract.*`·`LevelBuilder.ContractBuilt.*`: 위 계약 검사. `Discovery` 가 내장 컴포넌트·대역을 못 찾으면 실패
+- `LevelBuilder.TestTools.Driver.*`: 여닫이 구동 액터가 태그로 찾은 대역에 값을 즉시 전하는지, 늦게 붙는 대상, 못 찾을 때 표지 `LEVELBUILDER_DRIVER_NO_TARGET tag=<태그>`
 - `LevelBuilder.Editor.*`: 명세 왕복·버전 거부·검증, BP 빌더(기본 부모·테스트 액터 부모·구현체 없음, 명세가 언로드·재로드 뒤에도
   남는지), 작은 명세 레벨 빌드(PLA 인스턴스 수, 태그, 배치된 문 열기). 임시 경로 `/Game/__LevelBuilderTest` 를 시작·끝에 지운다

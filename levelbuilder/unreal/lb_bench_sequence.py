@@ -4,6 +4,9 @@
   → 올려다본 채 회전 → 멈춤(플러그인 Sequence 테스트가 재생·CSV 기록)
 - 벤치 맵(계획의 map): 메인 맵 복제. PlayerStart 를 슬래브 아래로 옮겨 기본 폰(구)이 화면에 안 나오게 하고,
   계획의 카메라마다 고정 카메라(AutomatedPerfTestStaticCamera, 라벨 = 계획 label)를 둠. 메인 맵은 바꾸지 않음
+- 개구부마다 여닫이 시퀀스(계획의 openings): 카메라 두 대(open 면 → back 면 컷), 구동 액터
+  (LevelBuilderOpeningDriver, Spawnable, 템플릿 target_tag)의 OpenAmount float 키(LINEAR), 구간 마커
+- 시퀀스마다 구간 마커(회전: 구간 이름, 여닫이: warmup·<면>.<구간>)를 단다. 실행기가 마커로 구간을 나눈다
 - 시점·좌표·여유 검사는 계획이 이미 함(UE cm·도). 여기서는 배치 계산을 하지 않음
 - 레벨 단계가 공간 폴더를 지우므로 bench 때마다 다시 만들고 저장소에는 넣지 않음(.gitignore)
 - 결과: SPACE_BUILD_DIR/results/bench.json(맵, 방별 시퀀스, 카메라 라벨)
@@ -46,6 +49,98 @@ def _replace(path: str) -> None:
         raise RuntimeError(f"기존 벤치 에셋 삭제 실패: {path}")
 
 
+LINEAR = unreal.MovieSceneKeyInterpolation.LINEAR
+
+
+def _add_markers(seq, markers, fps: int) -> int:
+    """구간 마커 [[이름, s]] → 시퀀스 표시 프레임"""
+    for name, t in markers:
+        mark = unreal.MovieSceneMarkedFrame()
+        mark.set_editor_property("frame_number", unreal.FrameNumber(round(t * fps)))
+        mark.set_editor_property("label", name)
+        unreal.MovieSceneSequenceExtensions.add_marked_frame(seq, mark)
+    return len(markers)
+
+
+def _new_sequence(path: str, fps: int, total: int):
+    folder, name = path.rsplit("/", 1)
+    _replace(path)
+    tools = unreal.AssetToolsHelpers.get_asset_tools()
+    seq = tools.create_asset(
+        name, folder, unreal.LevelSequence, unreal.LevelSequenceFactoryNew()
+    )
+    if seq is None:
+        raise RuntimeError(f"벤치 시퀀스 생성 실패: {path}")
+    seq.set_display_rate(unreal.FrameRate(fps, 1))
+    seq.set_tick_resolution(unreal.FrameRate(fps, 1))
+    seq.set_playback_start(0)
+    seq.set_playback_end(total)
+    return seq
+
+
+def _fixed_camera(seq, total: int, eye, pitch: float, yaw: float, fov: float):
+    """고정 카메라 Spawnable(변환 키 하나)"""
+    binding = seq.add_spawnable_from_class(unreal.CameraActor)
+    template = binding.get_object_template()
+    if template is not None:
+        template.camera_component.set_editor_property("field_of_view", fov)
+    section = binding.add_track(unreal.MovieScene3DTransformTrack).add_section()
+    section.set_range(0, total)
+    ch = section.get_all_channels()
+    t = unreal.FrameNumber(0)
+    for i, v in enumerate((*eye, 0.0, pitch, yaw, 1.0, 1.0, 1.0)):
+        ch[i].add_key(t, float(v), interpolation=LINEAR)
+    return binding
+
+
+def _make_opening_sequence(plan: dict, op: dict) -> dict:
+    """여닫이 시퀀스: open 면 → back 면 카메라 컷, 구동 액터 OpenAmount 키, 마커"""
+    fps = plan["fps"]
+    total = round(op["total_s"] * fps)
+    seq = _new_sequence(op["sequence"], fps, total)
+    cut_track = seq.add_track(unreal.MovieSceneCameraCutTrack)
+    for face in ("open", "back"):
+        f = op["faces"][face]
+        cam = _fixed_camera(seq, total, f["eye_ue"], f["pitch"], f["yaw"], f["fov"])
+        a, b = (round(t * fps) for t in op["cut_s"][face])
+        cut = cut_track.add_section()
+        cut.set_range(a, b)
+        cut.set_camera_binding_id(_binding_id(seq, cam))
+    driver_cls = getattr(unreal, "LevelBuilderOpeningDriver", None)
+    if driver_cls is None:
+        raise RuntimeError(
+            "LevelBuilderOpeningDriver 클래스 없음: LevelBuilder 플러그인(TestTools 모듈) 빌드 필요"
+        )
+    driver = seq.add_spawnable_from_class(driver_cls)
+    template = driver.get_object_template()
+    if template is None:
+        raise RuntimeError(f"구동 액터 템플릿 없음: {op['sequence']}")
+    template.set_editor_property("target_tag", op["target_tag"])
+    track = driver.add_track(unreal.MovieSceneFloatTrack)
+    track.set_property_name_and_path("OpenAmount", "OpenAmount")
+    section = track.add_section()
+    section.set_range(0, total)
+    channel = section.get_all_channels()[0]
+    for t, v in op["keys"]:
+        channel.add_key(
+            unreal.FrameNumber(round(t * fps)), float(v), interpolation=LINEAR
+        )
+    got_keys = len(channel.get_keys())
+    if got_keys != len(op["keys"]):
+        raise RuntimeError(
+            f"구동 액터 키 {got_keys} ≠ {len(op['keys'])}: {op['sequence']}"
+        )
+    markers = _add_markers(seq, op["markers"], fps)
+    if not unreal.EditorAssetLibrary.save_asset(op["sequence"], only_if_is_dirty=False):
+        raise RuntimeError(f"벤치 시퀀스 저장 실패: {op['sequence']}")
+    return {
+        "sequence": op["sequence"],
+        "keys": got_keys,
+        "markers": markers,
+        "frames": total,
+    }
+
+
 def _make_sequence(path: str, plan: dict, room: dict):
     folder, name = path.rsplit("/", 1)
     total, fps = plan["total_frames"], plan["fps"]
@@ -80,6 +175,7 @@ def _make_sequence(path: str, plan: dict, room: dict):
     cut = seq.add_track(unreal.MovieSceneCameraCutTrack).add_section()
     cut.set_range(0, total)
     cut.set_camera_binding_id(_binding_id(seq, binding))
+    _add_markers(seq, room.get("markers", []), fps)
     if not unreal.EditorAssetLibrary.save_asset(path, only_if_is_dirty=False):
         raise RuntimeError(f"벤치 시퀀스 저장 실패: {path}")
 
@@ -130,6 +226,10 @@ def build(result: dict) -> None:
     plan = load_plan()
     for room in plan["rooms"].values():
         _make_sequence(room["sequence"], plan, room)
+    openings = {
+        oid: _make_opening_sequence(plan, op)
+        for oid, op in sorted((plan.get("openings") or {}).items())
+    }
     starts = _make_map(plan)
     result.update(
         ok=True,
@@ -138,6 +238,7 @@ def build(result: dict) -> None:
         player_starts_moved=starts,
         cameras=[c["label"] for c in plan["cameras"]],
         rooms={rid: r["sequence"] for rid, r in plan["rooms"].items()},
+        openings=openings,
     )
 
 

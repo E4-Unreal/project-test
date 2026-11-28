@@ -17,6 +17,7 @@ from lb_plan.camera import VIEW_CAMERA, room_obstacles
 from lb_plan.coords import to_ue
 
 from .config import BenchConfig, CameraSpec, ConfigError
+from .opening import opening_plans, room_markers
 
 PLAYER_START_Z = (
     -5000.0
@@ -105,6 +106,7 @@ class BenchPlan:
     rooms: dict
     cameras: tuple[PlanCamera, ...]
     config: BenchConfig
+    openings: dict  # 개구부 id → 여닫이 시퀀스 계획(lb_bench/opening.py)
 
     @staticmethod
     def from_model(model, config: BenchConfig) -> BenchPlan:
@@ -150,6 +152,7 @@ class BenchPlan:
                         "yaw": _r(yaw),
                         "fov": cam.fov,
                         "segments_s": ranges,
+                        "markers": room_markers(ranges),
                     }
         if problems:
             raise ConfigError("; ".join(problems))
@@ -162,6 +165,7 @@ class BenchPlan:
             rooms=rooms,
             cameras=tuple(cameras),
             config=config,
+            openings=opening_plans(model, folder),
         )
 
     def to_json(self) -> dict:
@@ -181,6 +185,7 @@ class BenchPlan:
             "static_times": self.config.static_times,
             "rooms": self.rooms,
             "cameras": [{**asdict(c), "eye_ue": list(c.eye_ue)} for c in self.cameras],
+            "openings": self.openings,
         }
 
 
