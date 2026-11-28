@@ -4,6 +4,8 @@
 - 판 하나가 끝날 때마다 bench_runs.json 을 원자적으로 씀. resume 은 계획 해시가 같을 때만, 결과 있고 오류 없는 판을 건너뜀
 - DefaultEngine.ini: 쓰기 전 원문을 build/<id>/DefaultEngine.ini.bak 로 남기고 끝나면(실패해도) 되돌림.
   강제 종료로 못 되돌렸으면 다음 시작 때 백업부터 복원
+- Saved/Config/*/GameUserSettings.ini 도 같은 방식으로 지킴: 게임이 끝날 때 확장성(sg.*)·해상도를 저장해 다음 실행과
+  사용자 게임 설정까지 바뀜(2026-11-28 확인)
 """
 
 from __future__ import annotations
@@ -101,17 +103,34 @@ class BenchRunner:
         self.shot_dir = saved / "Screenshots"
         self.ini = project.parent / "Config" / "DefaultEngine.ini"
         self.ini_backup = build_dir / "DefaultEngine.ini.bak"
+        self.user_config = saved / "Config"
+        self.user_backup_dir = build_dir / "GameUserSettings.bak"
         self.runs_path = build_dir / "results" / "bench_runs.json"
 
     # --- DefaultEngine.ini ------------------------------------------------------------
     def restore_ini(self) -> bool:
-        """백업이 있으면 ini 를 백업 바이트 그대로 되돌리고 백업 삭제. 되돌렸으면 True"""
-        if not self.ini_backup.is_file():
-            return False
-        write_bytes_atomic(self.ini, self.ini_backup.read_bytes())
-        self.ini_backup.unlink()
-        log.info("DefaultEngine.ini 복원: %s", self.ini)
-        return True
+        """백업이 있으면 DefaultEngine.ini·GameUserSettings.ini 를 백업 바이트 그대로 되돌리고 백업 삭제. 되돌렸으면 True"""
+        restored = False
+        if self.ini_backup.is_file():
+            write_bytes_atomic(self.ini, self.ini_backup.read_bytes())
+            self.ini_backup.unlink()
+            log.info("DefaultEngine.ini 복원: %s", self.ini)
+            restored = True
+        if self.user_backup_dir.is_dir():
+            for bak in sorted(self.user_backup_dir.glob("*/GameUserSettings.ini")):
+                dest = self.user_config / bak.parent.name / bak.name
+                write_bytes_atomic(dest, bak.read_bytes())
+                bak.unlink()
+                log.info("GameUserSettings.ini 복원: %s", dest)
+                restored = True
+            shutil.rmtree(self.user_backup_dir)
+        return restored
+
+    def _backup_user_settings(self) -> None:
+        for f in sorted(self.user_config.glob("*/GameUserSettings.ini")):
+            write_bytes_atomic(
+                self.user_backup_dir / f.parent.name / f.name, f.read_bytes()
+            )
 
     @contextmanager
     def ini_applied(self):
@@ -121,6 +140,7 @@ class BenchRunner:
         raw = self.ini.read_bytes()
         new = splice_preserving_newlines(raw, AptIni.block(self.plan))
         write_bytes_atomic(self.ini_backup, raw)
+        self._backup_user_settings()
         try:
             write_bytes_atomic(self.ini, new)
             yield self.ini

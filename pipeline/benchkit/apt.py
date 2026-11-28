@@ -96,9 +96,12 @@ def apt_command(
     exe: Path, project: Path, controller: str, res: tuple[int, int], variant: Variant
 ) -> list[str]:
     """플러그인 테스트 컨트롤러로 게임 모드 실행(창 없이, 끝나면 컨트롤러가 스스로 종료)"""
-    # 확장성 그룹(sg.*)이 그룹의 개별 cvar 를 덮어쓰므로 먼저 넣음
-    ordered = sorted(variant.cvars.items(), key=lambda kv: not kv[0].startswith("sg."))
-    cmds = [*BASE_CMDS, *(f"{k} {v}" for k, v in ordered)]
+    groups = [k for k in variant.cvars if k.startswith("sg.")]
+    if groups:
+        raise ValueError(
+            f"실행 명령 만들기 실패: 확장성 그룹 명령 {groups} 는 GameUserSettings.ini 에 저장돼 다음 실행까지 바뀜, 개별 cvar 로 주기"
+        )
+    cmds = [*BASE_CMDS, *(f"{k} {v}" for k, v in variant.cvars.items())]
     bad = [c for c in cmds if "," in c]
     if bad:
         raise ValueError(

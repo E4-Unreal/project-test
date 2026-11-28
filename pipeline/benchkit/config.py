@@ -36,16 +36,29 @@ NAMED_VARIANTS: dict[str, tuple[dict, dict]] = {
         },
     ),
     "lumen_off": ({}, {"r.DynamicGlobalIlluminationMethod": "0"}),  # 진단 전용
-    # 품질 설정 후보(Epic → High 값). 확장성 그룹 명령(sg.AntiAliasingQuality 등)은 게임 시작 직후 주면 엔진이 다른 그룹
-    # (ShadowQuality@2 등)까지 다시 적용해(2026-11-28 bench 로그) 그룹 하나의 효과를 못 갈라 그 단계의 개별 cvar 를 직접 줌
+    # 품질 설정 후보(Epic → High 값). 확장성 그룹 명령(sg.*)은 쓰지 않음: 게임이 끝날 때 GameUserSettings.ini 에
+    # 저장돼 다음 실행과 사용자 설정까지 바뀜(2026-11-28 bench 로그). 그 단계의 개별 cvar 를 직접 줌
     "smrt4": (
         {},
         {"r.Shadow.Virtual.SMRT.RayCountLocal": "4"},
     ),  # 조명 그림자 광선 8 → 4
-    "shadow2": (
+    "shadow2": (  # ShadowQuality@2 가 @3 과 다른 값
         {},
-        {"sg.ShadowQuality": "2"},
-    ),  # 그림자 그룹 High(로그상 이 그룹만 바뀜)
+        {
+            "r.Shadow.CSM.MaxCascades": "4",
+            "r.Shadow.MaxResolution": "1024",
+            "r.Shadow.RadiusThreshold": "0.04",
+            "r.Shadow.DistanceScale": "0.85",
+            "r.Shadow.CSM.TransitionScale": "0.8",
+            "r.Shadow.PreShadowResolutionFactor": "0.5",
+            "r.VolumetricFog.GridPixelSize": "16",
+            "r.VolumetricFog.GridSizeZ": "64",
+            "r.Shadow.Virtual.MaxPhysicalPages": "2048",
+            "r.Shadow.Virtual.ResolutionLodBiasDirectional": "0.0",
+            "r.Shadow.Virtual.ResolutionLodBiasDirectionalMoving": "0.0",
+            "r.Shadow.Virtual.SMRT.RayCountLocal": "4",
+        },
+    ),
     "tsr100": (  # AntiAliasingQuality@2 의 TSR 값: 기록 해상도 200 → 100 %
         {},
         {

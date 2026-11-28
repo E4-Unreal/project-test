@@ -693,6 +693,24 @@ def test_ini_restored_when_run_raises(tmp_path):
     assert r.ini.read_bytes() == before and not r.ini_backup.exists()
 
 
+def test_game_user_settings_restored_after_run(tmp_path):
+    """게임이 끝날 때 GameUserSettings.ini 에 쓴 확장성 값이 남지 않음"""
+    r, game = _runner(tmp_path)
+    gus = r.user_config / "WindowsEditor" / "GameUserSettings.ini"
+    gus.parent.mkdir(parents=True)
+    gus.write_bytes(b"[ScalabilityGroups]\r\nsg.ShadowQuality=3\r\n")
+    before = gus.read_bytes()
+
+    def saving_game(cmd, env, log_path, timeout):
+        code = game(cmd, env, log_path, timeout)
+        gus.write_bytes(b"[ScalabilityGroups]\r\nsg.ShadowQuality=2\r\n")
+        return code
+
+    r.run_process = saving_game
+    r.collect(((640, 360),), (Variant.parse("sp100"),))
+    assert gus.read_bytes() == before and not r.user_backup_dir.exists()
+
+
 def test_backup_from_killed_run_is_restored_first(tmp_path):
     r, _ = _runner(tmp_path)
     original = r.ini.read_bytes()
@@ -851,7 +869,15 @@ def test_variant_combo_rejects(name, match):
         Variant.parse(name)
 
 
-def test_apt_command_puts_scalability_group_before_cvars(tmp_path):
+def test_no_scalability_group_commands(tmp_path):
+    """sg.* 는 GameUserSettings.ini 에 저장돼 다음 실행까지 바뀌므로 판에 쓰지 않고, 명령 조립도 거부"""
+    from benchkit.config import NAMED_VARIANTS
+
+    assert not [
+        n
+        for n, (_, cv) in NAMED_VARIANTS.items()
+        if any(k.startswith("sg.") for k in cv)
+    ]
     cmd = apt_command(
         tmp_path / "ue.exe",
         tmp_path / "p.uproject",
@@ -862,10 +888,18 @@ def test_apt_command_puts_scalability_group_before_cvars(tmp_path):
     execs = (
         next(c for c in cmd if c.startswith("-ExecCmds=")).split("=", 1)[1].split(",")
     )
-    assert execs.index("sg.ShadowQuality 2") < execs.index(
-        "r.Shadow.Virtual.SMRT.RayCountLocal 4"
+    assert (
+        "r.Shadow.Virtual.SMRT.RayCountLocal 4" in execs
+        and "r.ScreenPercentage 60" in execs
     )
-    assert execs.index("sg.ShadowQuality 2") < execs.index("r.ScreenPercentage 60")
+    with pytest.raises(ValueError, match="확장성 그룹"):
+        apt_command(
+            tmp_path / "ue.exe",
+            tmp_path / "p.uproject",
+            "static",
+            (1920, 1080),
+            Variant("x", None, {}, {"sg.ShadowQuality": "2"}),
+        )
     mega = apt_command(
         tmp_path / "ue.exe",
         tmp_path / "p.uproject",
