@@ -98,9 +98,14 @@ private:
 		FString Path;
 		FString Name;
 		FString OpeningId;
+		/** 여닫이 사례(LeafL·Sash_10·All …). 옛 이름이면 빈 값 */
+		FString Case;
 		double Duration = 0.0;
 		TArray<TPair<FString, double>> Markers;
+		/** 계획 openings[ID](카메라 면·키·대표 프레임·기준) */
 		TSharedPtr<FJsonObject> Plan;
+		/** 계획 openings[ID].cases[사례](시퀀스·부품·판정 상자). 없으면 null */
+		TSharedPtr<FJsonObject> CasePlan;
 	};
 
 	bool Prepare(const FLevelBuilderTestOptions& Options, TArray<FSequenceInfo>& Out, FString& OutError);

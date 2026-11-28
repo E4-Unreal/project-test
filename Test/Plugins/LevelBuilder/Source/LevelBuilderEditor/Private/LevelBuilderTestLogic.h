@@ -58,12 +58,22 @@ namespace LevelBuilderTestLogic
 	/** 출력 폴더 검증: 비었거나 드라이브 루트면 거부 */
 	bool IsSafeOutDir(const FString& Dir, FString& OutError);
 
-	/** 시퀀스 경로 → 시퀀스 이름(LS_…), 개구부 시퀀스면 개구부 id(LS_<Asset>_Bench_Open_<ID>) */
+	/**
+	 * 시퀀스 경로 → 시퀀스 이름(LS_…). 여닫이 시퀀스(LS_<Asset>_Bench_Open_<ID>_<사례>)면
+	 * `_Bench_Open_` 뒤 첫 `_` 앞이 개구부 id, 나머지가 사례(개구부 id 에는 `_` 가 없다). 사례가 없는 옛 이름은 사례가 빈 값
+	 */
 	FString SequenceName(const FString& Path);
 	FString OpeningIdOf(const FString& SequenceName);
+	FString OpeningCaseOf(const FString& SequenceName);
 
-	/** 영상 이름: 여닫이 open_<ID>, 회전 <방>_turn */
+	/** 영상 이름: 여닫이 open_<ID>_<사례>(사례가 없으면 open_<ID>), 회전 <방>_turn */
 	FString VideoName(const FString& SequenceName);
+
+	/**
+	 * 여닫이 움직임 차이: max(닫힘 대 여는 중, 닫힘 대 열림). 둘 다 없으면(음수) -1.
+	 * 미닫이 동시 열기는 끝까지 열면 두 짝이 자리를 바꿔 열림이 닫힘과 비슷하므로 여는 중(가운데에서 겹친 순간)도 본다
+	 */
+	double MovementDiff(double ClosedVsOpening, double ClosedVsOpen);
 
 	/** PNG 파일 읽기(BGRA8 → FColor) */
 	bool LoadPng(const FString& Path, TArray<FColor>& Out, int32& OutWidth, int32& OutHeight);

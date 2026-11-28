@@ -120,10 +120,26 @@ bool FLevelBuilderRunnerArgsTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("empty out dir refused"), IsSafeOutDir(TEXT(""), Error));
 	TestFalse(TEXT("drive root refused"), IsSafeOutDir(TEXT("C:/"), Error));
 	TestTrue(TEXT("normal out dir"), IsSafeOutDir(FPaths::ProjectSavedDir() / TEXT("LevelBuilderTestOut"), Error));
-	TestEqual(TEXT("opening id"), OpeningIdOf(TEXT("LS_DtSpace_Bench_Open_D1")), FString(TEXT("D1")));
+	// 여닫이 시퀀스 이름: _Bench_Open_ 뒤 첫 _ 앞이 ID, 나머지가 사례(사례 이름에는 _ 가 있을 수 있다)
+	TestEqual(TEXT("leaf case id"), OpeningIdOf(TEXT("LS_DtSpace_Bench_Open_D1_LeafL")), FString(TEXT("D1")));
+	TestEqual(TEXT("leaf case"), OpeningCaseOf(TEXT("LS_DtSpace_Bench_Open_D1_LeafL")), FString(TEXT("LeafL")));
+	TestEqual(TEXT("sash case id"), OpeningIdOf(TEXT("LS_DtSpace_Bench_Open_N3_Sash_10")), FString(TEXT("N3")));
+	TestEqual(TEXT("sash case keeps its _"), OpeningCaseOf(TEXT("LS_DtSpace_Bench_Open_N3_Sash_10")), FString(TEXT("Sash_10")));
+	TestEqual(TEXT("all case id"), OpeningIdOf(TEXT("LS_DtSpace_Bench_Open_N1_All")), FString(TEXT("N1")));
+	TestEqual(TEXT("all case"), OpeningCaseOf(TEXT("LS_DtSpace_Bench_Open_N1_All")), FString(TEXT("All")));
+	TestEqual(TEXT("old name: id only"), OpeningIdOf(TEXT("LS_DtSpace_Bench_Open_D1")), FString(TEXT("D1")));
+	TestEqual(TEXT("old name: no case"), OpeningCaseOf(TEXT("LS_DtSpace_Bench_Open_D1")), FString());
 	TestEqual(TEXT("room sequence has no opening id"), OpeningIdOf(TEXT("LS_DtSpace_Bench_R01")), FString());
-	TestEqual(TEXT("opening video"), VideoName(TEXT("LS_DtSpace_Bench_Open_D1")), FString(TEXT("open_D1")));
+	TestEqual(TEXT("room sequence has no case"), OpeningCaseOf(TEXT("LS_DtSpace_Bench_R01")), FString());
+	TestEqual(TEXT("leaf video"), VideoName(TEXT("LS_DtSpace_Bench_Open_D1_LeafL")), FString(TEXT("open_D1_LeafL")));
+	TestEqual(TEXT("sash video"), VideoName(TEXT("LS_DtSpace_Bench_Open_N3_Sash_10")), FString(TEXT("open_N3_Sash_10")));
+	TestEqual(TEXT("old opening video"), VideoName(TEXT("LS_DtSpace_Bench_Open_D1")), FString(TEXT("open_D1")));
 	TestEqual(TEXT("turn video"), VideoName(TEXT("LS_DtSpace_Bench_R01")), FString(TEXT("R01_turn")));
+	// 움직임 = max(닫힘 대 여는 중, 닫힘 대 열림): 미닫이 동시 열기는 열림이 닫힘과 비슷해 여는 중이 크다
+	TestEqual(TEXT("opening frame wins"), MovementDiff(25.0, 3.0), 25.0);
+	TestEqual(TEXT("open frame wins"), MovementDiff(12.0, 30.0), 30.0);
+	TestEqual(TEXT("missing opening frame"), MovementDiff(-1.0, 14.0), 14.0);
+	TestEqual(TEXT("both missing"), MovementDiff(-1.0, -1.0), -1.0);
 	TestEqual(TEXT("sequence name from object path"), SequenceName(TEXT("/Game/A/LS_X.LS_X")), FString(TEXT("LS_X")));
 	return true;
 }

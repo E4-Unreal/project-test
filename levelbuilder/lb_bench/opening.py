@@ -1,4 +1,9 @@
-"""여닫이 테스트 시퀀스 계획(순수): 개구부마다 LS_<Asset>_Bench_Open_<ID>.
+"""여닫이 테스트 시퀀스 계획(순수): 개구부·사례마다 LS_<Asset>_Bench_Open_<ID>_<사례>.
+
+- 사례: 움직이는 부품(문짝·창짝)마다 하나 + 둘 이상이면 동시(All). 하나뿐이면 All 하나
+  - 시퀀스 이름에서 `_Bench_Open_` 뒤 첫 `_` 앞이 ID 라서 ID 에 `_` 가 있으면 오류
+  - 판정 상자(judge_box): 그 사례에서 움직이는 부품과 자식 유리만 쓸고 지나가는 상자를 면 카메라에 투영(고정 틀·칸 제외).
+    카메라·전체 보임(screen_box)은 개구부 전체 상자
 
 - 타임라인 17 s: 예열 3 s → open 면 한 주기 7 s → back 면 한 주기 7 s
   - 한 주기: 닫힘 1 s → 여는 중 2 s → 열림 1 s → 닫는 중 2 s → 닫힘 1 s
@@ -6,14 +11,23 @@
 - 카메라 컷: 0~10 s open 면 카메라, 10~17 s back 면 카메라(lb_plan/opening_camera.py)
 - 구간 마커: warmup, <면>.closed·opening·open·closing·closed_end. 구간은 [마커 i, 마커 i+1), 마지막은 시퀀스 끝까지
 - 대표 프레임: 면마다 구간 가운데(닫힘 3.5·여는 중 5·열림 6.5·닫는 중 8·끝 닫힘 9.5 s, back 은 +7 s)
-- 판정 기준(실행기): 닫힘 대 열림 투영 상자 안 평균 화소 차이 > 10/255 면 움직임, 닫힘 대 끝 닫힘 ≤ 2/255 면 제자리 복귀
+- 판정 기준(실행기): 판정 상자 안 평균 화소 차이 max(닫힘 대 여는 중, 닫힘 대 열림) > 10/255 면 움직임
+  (미닫이 All 은 끝까지 열면 두 짝이 자리를 바꿔 열림이 닫힘과 비슷하므로 여는 중도 봄),
+  닫힘 대 끝 닫힘 ≤ 2/255 면 제자리 복귀
 """
 
 from __future__ import annotations
 
+import re
 from dataclasses import asdict
 
-from lb_plan.opening_camera import FACES, opening_views
+from lb_plan.opening_camera import (
+    FACES,
+    moving_parts,
+    opening_views,
+    project_box,
+    swept_box,
+)
 
 WARMUP_S = 3.0
 CYCLE = (
@@ -28,6 +42,26 @@ TOTAL_S = WARMUP_S + CYCLE_S * len(FACES)
 MOVED_MIN = 10.0  # 0~255
 RETURN_MAX = 2.0
 TAG_PREFIX = "Space.Elem:"
+ALL_CASE = "All"
+CASE_NAME = re.compile(r"[A-Za-z0-9_]+")
+
+
+def opening_cases(unit) -> dict[str, list[str]]:
+    """사례 이름 → 움직이는 부품 목록(부품마다 하나 + 둘 이상이면 All, 하나뿐이면 All 하나)"""
+    if "_" in unit.ident:
+        raise ValueError(
+            f"개구부 {unit.ident} 사례 계획 실패: ID 에 '_' 사용 불가(시퀀스 이름에서 ID·사례를 '_' 로 가름)"
+        )
+    parts = moving_parts(unit)
+    cases = {} if len(parts) < 2 else {p: [p] for p in parts}
+    if parts:
+        cases[ALL_CASE] = parts
+    for name in cases:
+        if not CASE_NAME.fullmatch(name):
+            raise ValueError(
+                f"개구부 {unit.ident} 사례 이름 {name!r} 사용 불가: [A-Za-z0-9_]+ 만"
+            )
+    return cases
 
 
 def timeline() -> tuple[list, list, dict]:
@@ -51,13 +85,37 @@ def timeline() -> tuple[list, list, dict]:
     return dedup, markers, frames
 
 
+def _clip(box, outer) -> list[float]:
+    """판정 상자를 전체 상자 투영 안으로(부분 상자라 수학적으로는 안이고, 반올림 차 1e-4 만 자름)"""
+    return [
+        max(box[0], outer[0]),
+        max(box[1], outer[1]),
+        min(box[2], outer[2]),
+        min(box[3], outer[3]),
+    ]
+
+
 def opening_plans(model, folder: str, fov: float = 90.0) -> dict:
-    """개구부 id → 시퀀스 계획(카메라 두 면, 키, 마커, 대표 프레임, 판정 기준)"""
+    """개구부 id → 계획(카메라 두 면, 키, 마커, 대표 프레임, 판정 기준, 사례별 시퀀스·부품·판정 상자)"""
     keys, markers, frames = timeline()
     out = {}
     for oid, faces in opening_views(model, fov).items():
+        unit = model.units[oid]
+        cases = {}
+        for name, parts in opening_cases(unit).items():
+            box = swept_box(model, unit, set(parts))
+            cases[name] = {
+                "sequence": f"{folder}/LS_{model.config.asset_name}_Bench_Open_{oid}_{name}",
+                "target_part": "" if name == ALL_CASE else parts[0],
+                "parts": parts,
+                "judge_box": {
+                    f: _clip(project_box(v, box), v.screen_box)
+                    for f, v in faces.items()
+                },
+            }
+        if not cases:
+            continue  # 움직이는 부품 없는 개구부(고정 창)는 여닫이 시퀀스 없음
         out[oid] = {
-            "sequence": f"{folder}/LS_{model.config.asset_name}_Bench_Open_{oid}",
             "target_tag": f"{TAG_PREFIX}{oid}",
             "total_s": TOTAL_S,
             "cut_s": {
@@ -79,6 +137,7 @@ def opening_plans(model, folder: str, fov: float = 90.0) -> dict:
                 }
                 for f, v in faces.items()
             },
+            "cases": cases,
         }
     return out
 

@@ -210,10 +210,36 @@ namespace LevelBuilderTestLogic
 		return Name;
 	}
 
+	namespace
+	{
+		const TCHAR* OpenMarker = TEXT("_Bench_Open_");
+
+		/** 여닫이 시퀀스면 마커 뒤(ID_사례), 아니면 빈 값 */
+		FString OpeningTail(const FString& SequenceName)
+		{
+			const int32 At = SequenceName.Find(OpenMarker);
+			return At == INDEX_NONE ? FString() : SequenceName.Mid(At + FCString::Strlen(OpenMarker));
+		}
+	}
+
 	FString OpeningIdOf(const FString& SequenceName)
 	{
-		const int32 At = SequenceName.Find(TEXT("_Bench_Open_"));
-		return At == INDEX_NONE ? FString() : SequenceName.Mid(At + 12);
+		const FString Tail = OpeningTail(SequenceName);
+		int32 Sep = INDEX_NONE;
+		return Tail.FindChar(TEXT('_'), Sep) ? Tail.Left(Sep) : Tail;
+	}
+
+	FString OpeningCaseOf(const FString& SequenceName)
+	{
+		const FString Tail = OpeningTail(SequenceName);
+		int32 Sep = INDEX_NONE;
+		return Tail.FindChar(TEXT('_'), Sep) ? Tail.Mid(Sep + 1) : FString();
+	}
+
+	double MovementDiff(double ClosedVsOpening, double ClosedVsOpen)
+	{
+		const double Best = FMath::Max(ClosedVsOpening, ClosedVsOpen);
+		return Best < 0.0 ? -1.0 : Best;
 	}
 
 	FString VideoName(const FString& SequenceName)
@@ -221,7 +247,8 @@ namespace LevelBuilderTestLogic
 		const FString Opening = OpeningIdOf(SequenceName);
 		if (!Opening.IsEmpty())
 		{
-			return TEXT("open_") + Opening;
+			const FString Case = OpeningCaseOf(SequenceName);
+			return TEXT("open_") + Opening + (Case.IsEmpty() ? FString() : TEXT("_") + Case);
 		}
 		const int32 At = SequenceName.Find(TEXT("_Bench_"));
 		return (At == INDEX_NONE ? SequenceName : SequenceName.Mid(At + 7)) + TEXT("_turn");

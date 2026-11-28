@@ -188,9 +188,16 @@ uvx --with pytest-xdist --with pyyaml==6.0.3 --with psutil --with numpy --with p
   - 플러그인 기본 설정 `APT.DynamicRes.LockedScreenPercentage=60` 은 `-AutomatedPerfTest.LockDynamicRes` 를 줄 때만
     걸린다(안 줌).
   - 이전 방식에서 버린 것: 무비 캡처(고정 시간 간격에 GPU 2 배, 사진에 색 점), OS 화면 캡처(창 필요).
-- 여닫이 테스트 시퀀스(`LS_<Asset>_Bench_Open_<ID>`, 열리는 개구부마다, `bench` 준비 때 함께 만듦): 예열 3 s → open 면 7 s →
+- 여닫이 테스트 시퀀스(`LS_<Asset>_Bench_Open_<ID>_<사례>`, 개구부·사례마다, `bench` 준비 때 함께 만듦): 예열 3 s → open 면 7 s →
   back 면 7 s(한 주기: 닫힘 1 → 여는 중 2 → 열림 1 → 닫는 중 2 → 닫힘 1 s). 시퀀스가 구동 액터(`LevelBuilderOpeningDriver`,
   TestTools 모듈, Spawnable)의 `OpenAmount` 에 키를 달고, 구동 액터가 `Space.Elem:<ID>` 태그 액터에 계약으로 전한다.
+  - 사례(`lb_bench/opening.py`): 움직이는 부품(문짝·창짝)마다 한 짝만 여는 사례(구동 액터 `TargetPart`) + 둘 이상이면 동시(`All`,
+    개구부 전체). 움직이는 부품이 하나면 `All` 하나. dt-space 는 D1~D3 `LeafL`·`LeafR`·`All`, N1 `All`,
+    N2 `Sash_00`·`Sash_01`·`Sash_10`·`All`, N3·N4 `Sash_10`·`Sash_11`·`All` 로 20개. 개구부 ID 에는 `_` 를 쓸 수 없다
+    (실행기가 `_Bench_Open_` 뒤 첫 `_` 로 ID 와 사례를 가른다). 영상 이름은 `open_<ID>_<사례>`.
+  - 판정: 카메라·전체 보임은 개구부 전체 상자(`faces[면].screen_box`), 움직임·제자리 복귀 화소 차이는 그 사례에서 움직이는 부품과
+    자식 유리만 쓸고 지나가는 상자(`cases[사례].judge_box[면]`, 고정 틀·칸 제외) 안에서 잰다. 움직임은
+    max(닫힘 대 여는 중, 닫힘 대 열림) > 10/255(미닫이 `All` 은 끝까지 열면 두 짝이 자리를 바꿔 열림이 닫힘과 비슷하다).
   - 카메라(`lb_plan/opening_camera.py`): 면마다 상자 중심 높이에서 정면, 틀과 열린 문짝·창짝이 쓸고 지나가는 상자가 시야각 90°
     (16:9) 안에 여유 10 % 로 다 들어오는 최소 거리. open 면은 상자가 카메라 앞 0.3 m 보다 가깝지 않게 더 물린다. 방 안에서
     공간이 모자라면 벽 앞 여유까지만 물리고 시야각을 최대 110° 까지 넓히며, 그래도 안 되면 `full: false` 와 이유를 남긴다.

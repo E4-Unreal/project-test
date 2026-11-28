@@ -406,7 +406,7 @@ def bench(
 
 
 TEST_MODES = {"bench-seq": "bench", "record": "record"}
-TEST_TIMEOUT_S = 7200.0  # 시퀀스 9개 × (측정 또는 녹화), 프로세스 하나당 시간 제한은 실행기가 따로 건다
+TEST_TIMEOUT_S = 7200.0  # 시퀀스 22개, 실측 기준 약 33분. 프로세스 하나당 시간 제한은 실행기가 따로 건다
 
 
 def levelbuilder_test(args: argparse.Namespace, build_dir: Path, command: str) -> dict:

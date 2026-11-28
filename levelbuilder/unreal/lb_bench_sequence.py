@@ -4,8 +4,9 @@
   → 올려다본 채 회전 → 멈춤(플러그인 Sequence 테스트가 재생·CSV 기록)
 - 벤치 맵(계획의 map): 메인 맵 복제. PlayerStart 를 슬래브 아래로 옮겨 기본 폰(구)이 화면에 안 나오게 하고,
   계획의 카메라마다 고정 카메라(AutomatedPerfTestStaticCamera, 라벨 = 계획 label)를 둠. 메인 맵은 바꾸지 않음
-- 개구부마다 여닫이 시퀀스(계획의 openings): 카메라 두 대(open 면 → back 면 컷), 구동 액터
-  (LevelBuilderOpeningDriver, Spawnable, 템플릿 target_tag)의 OpenAmount float 키(LINEAR), 구간 마커
+- 개구부·사례마다 여닫이 시퀀스(계획의 openings[ID].cases): 카메라 두 대(open 면 → back 면 컷), 구동 액터
+  (LevelBuilderOpeningDriver, Spawnable, 템플릿 target_tag·target_part(All 이면 비움))의 OpenAmount float 키(LINEAR),
+  구간 마커. 만들기 전에 벤치 폴더의 옛 LS_*_Bench_Open_* 를 지움(옛 이름 고아 방지)
 - 시퀀스마다 구간 마커(회전: 구간 이름, 여닫이: warmup·<면>.<구간>)를 단다. 실행기가 마커로 구간을 나눈다
 - 시점·좌표·여유 검사는 계획이 이미 함(UE cm·도). 여기서는 배치 계산을 하지 않음
 - 레벨 단계가 공간 폴더를 지우므로 bench 때마다 다시 만들고 저장소에는 넣지 않음(.gitignore)
@@ -93,11 +94,27 @@ def _fixed_camera(seq, total: int, eye, pitch: float, yaw: float, fov: float):
     return binding
 
 
-def _make_opening_sequence(plan: dict, op: dict) -> dict:
-    """여닫이 시퀀스: open 면 → back 면 카메라 컷, 구동 액터 OpenAmount 키, 마커"""
+def _remove_opening_sequences(folder: str) -> list[str]:
+    """벤치 폴더의 여닫이 시퀀스(LS_*_Bench_Open_*) 삭제. 지운 경로 목록"""
+    eal = unreal.EditorAssetLibrary
+    if not eal.does_directory_exist(folder):
+        return []
+    removed = []
+    for path in eal.list_assets(folder, recursive=False, include_folder=False):
+        name = path.rsplit("/", 1)[-1].split(".", 1)[0]
+        if name.startswith("LS_") and "_Bench_Open_" in name:
+            if not eal.delete_asset(path.split(".", 1)[0]):
+                raise RuntimeError(f"옛 여닫이 시퀀스 삭제 실패: {path}")
+            removed.append(path.split(".", 1)[0])
+    return removed
+
+
+def _make_opening_sequence(plan: dict, op: dict, case: dict) -> dict:
+    """여닫이 시퀀스(사례 하나): open 면 → back 면 카메라 컷, 구동 액터 OpenAmount 키, 마커"""
     fps = plan["fps"]
     total = round(op["total_s"] * fps)
-    seq = _new_sequence(op["sequence"], fps, total)
+    path = case["sequence"]
+    seq = _new_sequence(path, fps, total)
     cut_track = seq.add_track(unreal.MovieSceneCameraCutTrack)
     for face in ("open", "back"):
         f = op["faces"][face]
@@ -114,8 +131,9 @@ def _make_opening_sequence(plan: dict, op: dict) -> dict:
     driver = seq.add_spawnable_from_class(driver_cls)
     template = driver.get_object_template()
     if template is None:
-        raise RuntimeError(f"구동 액터 템플릿 없음: {op['sequence']}")
+        raise RuntimeError(f"구동 액터 템플릿 없음: {path}")
     template.set_editor_property("target_tag", op["target_tag"])
+    template.set_editor_property("target_part", case["target_part"])
     track = driver.add_track(unreal.MovieSceneFloatTrack)
     track.set_property_name_and_path("OpenAmount", "OpenAmount")
     section = track.add_section()
@@ -127,14 +145,13 @@ def _make_opening_sequence(plan: dict, op: dict) -> dict:
         )
     got_keys = len(channel.get_keys())
     if got_keys != len(op["keys"]):
-        raise RuntimeError(
-            f"구동 액터 키 {got_keys} ≠ {len(op['keys'])}: {op['sequence']}"
-        )
+        raise RuntimeError(f"구동 액터 키 {got_keys} ≠ {len(op['keys'])}: {path}")
     markers = _add_markers(seq, op["markers"], fps)
-    if not unreal.EditorAssetLibrary.save_asset(op["sequence"], only_if_is_dirty=False):
-        raise RuntimeError(f"벤치 시퀀스 저장 실패: {op['sequence']}")
+    if not unreal.EditorAssetLibrary.save_asset(path, only_if_is_dirty=False):
+        raise RuntimeError(f"벤치 시퀀스 저장 실패: {path}")
     return {
-        "sequence": op["sequence"],
+        "sequence": path,
+        "target_part": case["target_part"],
         "keys": got_keys,
         "markers": markers,
         "frames": total,
@@ -241,8 +258,12 @@ def build(result: dict) -> None:
     result["editor_plan_copy"] = copy_plan_for_editor(plan)
     for room in plan["rooms"].values():
         _make_sequence(room["sequence"], plan, room)
+    removed = _remove_opening_sequences(plan["folder"])
     openings = {
-        oid: _make_opening_sequence(plan, op)
+        oid: {
+            name: _make_opening_sequence(plan, op, case)
+            for name, case in op["cases"].items()
+        }
         for oid, op in sorted((plan.get("openings") or {}).items())
     }
     starts = _make_map(plan)
@@ -254,6 +275,7 @@ def build(result: dict) -> None:
         cameras=[c["label"] for c in plan["cameras"]],
         rooms={rid: r["sequence"] for rid, r in plan["rooms"].items()},
         openings=openings,
+        removed_opening_sequences=removed,
     )
 
 

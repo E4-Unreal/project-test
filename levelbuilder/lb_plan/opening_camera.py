@@ -63,12 +63,22 @@ def _corners(bounds):
     return [(x, y, z) for x in (x0, x1) for y in (y0, y1) for z in (z0, z1)]
 
 
-def swept_box(model, unit) -> tuple[float, ...]:
-    """개구부 단위의 경계 상자(언리얼 cm): 모든 부품의 Alpha 0~1 자세를 합침"""
+def moving_parts(unit) -> list[str]:
+    """움직이는 부품 이름(동작 None 아닌 문짝·창짝, 단위 부품 순서)"""
+    return [x.name for x in unit.parts if x.motion["Type"] != "None"]
+
+
+def swept_box(model, unit, only: set[str] | None = None) -> tuple[float, ...]:
+    """개구부 단위의 경계 상자(언리얼 cm): 부품의 Alpha 0~1 자세를 합침.
+
+    only 가 있으면 그 부품과 그 자식(유리)만 합침(고정 틀·칸은 빠짐)
+    """
     by_label = {p.label: p for p in model.placements}
     motions = {x.name: x.motion for x in unit.parts}
     pts = []
     for x in unit.parts:
+        if only is not None and x.name not in only and x.parent not in only:
+            continue
         p = by_label[x.label]
         owner = by_label[p.attach_to] if p.attach_to else p
         motion = motions[x.parent] if x.parent else x.motion
@@ -89,6 +99,10 @@ def swept_box(model, unit) -> tuple[float, ...]:
                 wx = owner.location[0] + q[0] * math.cos(yaw) - q[1] * math.sin(yaw)
                 wy = owner.location[1] + q[0] * math.sin(yaw) + q[1] * math.cos(yaw)
                 pts.append((wx, wy, owner.location[2] + q[2]))
+    if not pts:
+        raise ValueError(
+            f"개구부 {unit.ident} 상자 계산 실패: 부품 {sorted(only or ())} 없음"
+        )
     return tuple(min(q[i] for q in pts) for i in range(3)) + tuple(
         max(q[i] for q in pts) for i in range(3)
     )
@@ -159,6 +173,15 @@ def screen_box(box, center, d, dist, fov) -> tuple[float, float, float, float]:
         us.append(0.5 - lat / (depth * th) / 2)
         vs.append(0.5 - ver / (depth * tv) / 2)
     return (round(min(us), 4), round(min(vs), 4), round(max(us), 4), round(max(vs), 4))
+
+
+def project_box(view: OpeningView, box) -> tuple[float, float, float, float]:
+    """다른 상자를 그 면 카메라 화면에 투영한 [u0, v0, u1, v1](카메라는 view 의 전체 상자 중심·방향·거리)"""
+    b = view.box_ue
+    center = tuple((b[i] + b[i + 3]) / 2 for i in range(3))
+    a = math.radians(view.yaw)
+    d = (-math.cos(a), -math.sin(a))  # yaw = atan2(-d.y, -d.x)
+    return screen_box(box, center, d, view.distance_cm, view.fov)
 
 
 def _room_at(model, x_m, y_m) -> str | None:

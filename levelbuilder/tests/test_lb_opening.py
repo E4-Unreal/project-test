@@ -1,11 +1,12 @@
 """개구부 여닫이 카메라·시퀀스 계획 테스트.
 
-기대값은 계획의 수치(타임라인 17 s, 키 시각, 여유 10 %, 최소 0.3 m, 시야각 90~110°)와 expect.yaml 의 열림 방위,
-도면 리터럴(W4 중심선 x 0, 두께 0.2)이다.
+기대값은 계획의 수치(타임라인 17 s, 키 시각, 여유 10 %, 최소 0.3 m, 시야각 90~110°, 사례 20개)와 expect.yaml 의
+열림 방위, 도면 리터럴(W4 중심선 x 0, 두께 0.2)이다.
 """
 
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import yaml
@@ -120,14 +121,102 @@ def test_timeline_literals():
     assert frames["back"]["closed_end"] == 16.5
 
 
-def test_bench_plan_has_openings(dt):
+@pytest.fixture(scope="module")
+def bench_plan(dt):
     from lb_bench.config import BenchConfig
     from lb_bench.plan import BenchPlan
 
-    plan = BenchPlan.from_model(dt, BenchConfig.load(DT)).to_json()
+    return BenchPlan.from_model(dt, BenchConfig.load(DT)).to_json()
+
+
+def test_bench_plan_has_openings(dt, bench_plan):
+    plan = bench_plan
     assert sorted(plan["openings"]) == sorted(dt.units)
     d1 = plan["openings"]["D1"]
-    assert d1["sequence"] == "/Game/Spaces/DtSpace/Bench/LS_DtSpace_Bench_Open_D1"
+    assert "sequence" not in d1  # 시퀀스는 사례마다
     assert d1["target_tag"] == "Space.Elem:D1"
     assert set(d1["faces"]) == {"open", "back"}
     assert all(r["markers"][0] == ["warmup", 0.0] for r in plan["rooms"].values())
+
+
+def test_opening_cases_dt_space(bench_plan):
+    # 움직이는 부품마다 하나 + 둘 이상이면 All(N1 은 창짝 하나라 All 하나): 20개
+    cases = {oid: list(op["cases"]) for oid, op in bench_plan["openings"].items()}
+    assert cases == {
+        "D1": ["LeafL", "LeafR", "All"],
+        "D2": ["LeafL", "LeafR", "All"],
+        "D3": ["LeafL", "LeafR", "All"],
+        "N1": ["All"],
+        "N2": ["Sash_00", "Sash_01", "Sash_10", "All"],
+        "N3": ["Sash_10", "Sash_11", "All"],
+        "N4": ["Sash_10", "Sash_11", "All"],
+    }
+    assert sum(len(c) for c in cases.values()) == 20
+
+
+def test_case_sequences_and_parts(bench_plan):
+    ops = bench_plan["openings"]
+    leaf = ops["D1"]["cases"]["LeafL"]
+    assert (
+        leaf["sequence"] == "/Game/Spaces/DtSpace/Bench/LS_DtSpace_Bench_Open_D1_LeafL"
+    )
+    assert leaf["target_part"] == "LeafL"
+    both = ops["D1"]["cases"]["All"]
+    assert both["sequence"] == "/Game/Spaces/DtSpace/Bench/LS_DtSpace_Bench_Open_D1_All"
+    assert both["target_part"] == ""  # 개구부 전체
+    assert both["parts"] == ["LeafL", "LeafR"]
+    assert ops["N3"]["cases"]["Sash_10"]["sequence"].endswith("_Bench_Open_N3_Sash_10")
+    assert ops["N1"]["cases"]["All"]["parts"] == ["Sash_00"]
+    paths = [c["sequence"] for op in ops.values() for c in op["cases"].values()]
+    assert len(set(paths)) == len(paths) == 20
+
+
+def test_judge_box_inside_screen_box(bench_plan):
+    # 판정 상자: 화면 안, 그 면 전체 상자 투영 안
+    for oid, op in bench_plan["openings"].items():
+        for name, case in op["cases"].items():
+            assert set(case["judge_box"]) == {"open", "back"}, (oid, name)
+            for face, jb in case["judge_box"].items():
+                sb = op["faces"][face]["screen_box"]
+                assert 0 <= jb[0] < jb[2] <= 1 and 0 <= jb[1] < jb[3] <= 1, (
+                    oid,
+                    name,
+                    face,
+                )
+                assert sb[0] <= jb[0] and sb[1] <= jb[1], (oid, name, face)
+                assert jb[2] <= sb[2] and jb[3] <= sb[3], (oid, name, face)
+
+
+def test_judge_box_drops_fixed_frame(bench_plan):
+    # N1 위걸이 창짝은 아래 칸: 창 전체(위 고정 칸 포함) 상자보다 위쪽이 확 줄어든다(N1 이 8.8 로 실패한 원인)
+    op = bench_plan["openings"]["N1"]
+    for face in ("open", "back"):
+        jb = op["cases"]["All"]["judge_box"][face]
+        sb = op["faces"][face]["screen_box"]
+        assert jb[1] - sb[1] > 0.5, face
+    # D1 한 짝만 열면 판정 상자는 그 문짝 쪽 화면 절반
+    d1 = bench_plan["openings"]["D1"]
+    left, right = (
+        d1["cases"]["LeafL"]["judge_box"]["open"],
+        d1["cases"]["LeafR"]["judge_box"]["open"],
+    )
+    assert left[0] == pytest.approx(0.5, abs=1e-3) and right[2] == pytest.approx(
+        0.5, abs=1e-3
+    )
+
+
+def _part(name, kind="Rotate"):
+    return SimpleNamespace(name=name, motion={"Type": kind})
+
+
+def test_opening_cases_rules():
+    one = SimpleNamespace(ident="W1", parts=[_part("Frame", "None"), _part("Sash_00")])
+    assert opening.opening_cases(one) == {"All": ["Sash_00"]}
+    fixed = SimpleNamespace(ident="W2", parts=[_part("Frame", "None")])
+    assert opening.opening_cases(fixed) == {}
+    with pytest.raises(ValueError, match="'_' 사용 불가"):
+        opening.opening_cases(SimpleNamespace(ident="D_1", parts=[_part("LeafL")]))
+    with pytest.raises(ValueError, match="사용 불가"):
+        opening.opening_cases(
+            SimpleNamespace(ident="D9", parts=[_part("Leaf-L"), _part("LeafR")])
+        )

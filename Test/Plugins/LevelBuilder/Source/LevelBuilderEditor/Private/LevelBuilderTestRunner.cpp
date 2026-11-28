@@ -205,6 +205,7 @@ bool ULevelBuilderTestRunner::Prepare(const FLevelBuilderTestOptions& Options, T
 		Info.Path = FPackageName::ObjectPathToPackageName(Path);
 		Info.Name = FPackageName::GetShortName(Info.Path);
 		Info.OpeningId = OpeningIdOf(Info.Name);
+		Info.Case = OpeningCaseOf(Info.Name);
 		const bool bOpen = !Info.OpeningId.IsEmpty();
 		if ((Options.Filter == TEXT("Open") && !bOpen) || (Options.Filter == TEXT("Turn") && bOpen))
 		{
@@ -234,6 +235,13 @@ bool ULevelBuilderTestRunner::Prepare(const FLevelBuilderTestOptions& Options, T
 			if (Plan->TryGetObjectField(TEXT("openings"), Openings) && (*Openings)->TryGetObjectField(Info.OpeningId, Entry))
 			{
 				Info.Plan = *Entry;
+				const TSharedPtr<FJsonObject>* Cases = nullptr;
+				const TSharedPtr<FJsonObject>* CaseEntry = nullptr;
+				if (!Info.Case.IsEmpty() && Info.Plan->TryGetObjectField(TEXT("cases"), Cases)
+					&& (*Cases)->TryGetObjectField(Info.Case, CaseEntry))
+				{
+					Info.CasePlan = *CaseEntry;
+				}
 			}
 		}
 		Out.Add(MoveTemp(Info));
@@ -450,7 +458,11 @@ TSharedPtr<FJsonObject> ULevelBuilderTestRunner::RecordOne(const FLevelBuilderTe
 
 	if (!Seq.OpeningId.IsEmpty())
 	{
+		Row->SetStringField(TEXT("opening"), Seq.OpeningId);
+		Row->SetStringField(TEXT("case"), Seq.Case);
 		TSharedPtr<FJsonObject> Faces = MakeShared<FJsonObject>();
+		const TSharedPtr<FJsonObject>* JudgeBoxes = nullptr;
+		const bool bHasJudge = Seq.CasePlan.IsValid() && Seq.CasePlan->TryGetObjectField(TEXT("judge_box"), JudgeBoxes);
 		const TSharedPtr<FJsonObject>* PlanFaces = nullptr;
 		const bool bHasPlan = Seq.Plan.IsValid() && Seq.Plan->TryGetObjectField(TEXT("faces"), PlanFaces);
 		const double MovedMin = bHasPlan ? Seq.Plan->GetNumberField(TEXT("moved_min")) : DefaultMovedMin;
@@ -468,20 +480,33 @@ TSharedPtr<FJsonObject> ULevelBuilderTestRunner::RecordOne(const FLevelBuilderTe
 				bFull = (*F)->GetBoolField(TEXT("full")) && Uv.X >= 0 && Uv.Y >= 0 && Uv.Z <= 1 && Uv.W <= 1;
 				Why = (*F)->GetStringField(TEXT("reason"));
 			}
+			// 화소 차이는 그 사례에서 움직이는 부품만 쓸고 지나가는 상자 안(계획에 없으면 개구부 전체 상자)
+			FVector4 JudgeUv = Uv;
+			const TArray<TSharedPtr<FJsonValue>>* Jb = nullptr;
+			if (bHasJudge && (*JudgeBoxes)->TryGetArrayField(Face, Jb) && Jb->Num() == 4)
+			{
+				JudgeUv = FVector4((*Jb)[0]->AsNumber(), (*Jb)[1]->AsNumber(), (*Jb)[2]->AsNumber(), (*Jb)[3]->AsNumber());
+			}
 			const FString P = FString(Face) + TEXT(".");
 			const TArray<FColor>* Closed = Images.Find(P + TEXT("closed"));
+			const TArray<FColor>* Opening = Images.Find(P + TEXT("opening"));
 			const TArray<FColor>* Open = Images.Find(P + TEXT("open"));
 			const TArray<FColor>* End = Images.Find(P + TEXT("closed_end"));
-			const double Moved = Closed && Open ? MeanAbsDiff(*Closed, *Open, W, H, Uv) : -1.0;
-			const double Back = Closed && End ? MeanAbsDiff(*Closed, *End, W, H, Uv) : -1.0;
+			const double MovedOpening = Closed && Opening ? MeanAbsDiff(*Closed, *Opening, W, H, JudgeUv) : -1.0;
+			const double MovedOpen = Closed && Open ? MeanAbsDiff(*Closed, *Open, W, H, JudgeUv) : -1.0;
+			const double Moved = MovementDiff(MovedOpening, MovedOpen);
+			const double Back = Closed && End ? MeanAbsDiff(*Closed, *End, W, H, JudgeUv) : -1.0;
 			TSharedPtr<FJsonObject> O = MakeShared<FJsonObject>();
 			O->SetNumberField(TEXT("moved_diff"), FMath::RoundToDouble(Moved * 100.0) / 100.0);
+			O->SetNumberField(TEXT("moved_diff_opening"), FMath::RoundToDouble(MovedOpening * 100.0) / 100.0);
+			O->SetNumberField(TEXT("moved_diff_open"), FMath::RoundToDouble(MovedOpen * 100.0) / 100.0);
 			O->SetBoolField(TEXT("moved"), Moved > MovedMin);
 			O->SetNumberField(TEXT("return_diff"), FMath::RoundToDouble(Back * 100.0) / 100.0);
 			O->SetBoolField(TEXT("returned"), Back >= 0.0 && Back <= ReturnMax);
 			O->SetBoolField(TEXT("full_view"), bFull);
 			O->SetStringField(TEXT("reason"), Why);
 			O->SetArrayField(TEXT("screen_box"), NumberArray({Uv.X, Uv.Y, Uv.Z, Uv.W}));
+			O->SetArrayField(TEXT("judge_box"), NumberArray({JudgeUv.X, JudgeUv.Y, JudgeUv.Z, JudgeUv.W}));
 			Faces->SetObjectField(Face, O);
 			bOutJudgeOk &= Moved > MovedMin && Back >= 0.0 && Back <= ReturnMax && bFull;
 		}
