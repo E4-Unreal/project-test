@@ -15,6 +15,8 @@
 - ghost: 카메라 이동 잔상 진단 촬영(all 에 들지 않음, 결과 results/ghost.json)
 - bench: 방별 성능·화질 테스트(엔진 AutomatedPerfTesting, 창 없이, all 에 들지 않음). 계획·실행·보고서는 lb_bench
 - bench-report: 측정 없이 bench_runs.json 으로 보고서만(결과가 같으면 다시 그리지 않음)
+- bench-seq·record: 언리얼 테스트 실행기(LevelBuilderTest 커맨드릿)를 부르는 얇은 진입점. 측정·녹화·판정은 플러그인 C++,
+  bench 가 만든 시퀀스·계획(results/bench_plan.json)을 쓴다. 결과 results/levelbuilder/levelbuilder_{bench,record}.json
 - 입력: spaces/<id>/{floorplan,scene,expect}.yaml, 생성물: build/<id>/(parts.blend, fbx/, results/, shots/, logs/)
 - 에디터·블렌더 종료 코드는 판정에 쓰지 않음(언리얼 139 등). 단계 시작 전 결과 JSON 삭제, nonce 대조
 - 언리얼 단계는 에디터 로그의 재질 사용 플래그(bUsedWith…) 경고가 1건이라도 있으면 실패, 그 밖의 Warning·Error 줄 수는 요약
@@ -82,7 +84,7 @@ def steps_for(command: str) -> list[str]:
     """하위 명령 → 차례로 실행할 단계 목록(bench 는 따로 처리)"""
     if command == "all":
         return list(STEPS)
-    if command == "bench":
+    if command == "bench" or command in TEST_MODES:
         return []
     return [command]
 
@@ -403,6 +405,54 @@ def bench(
     report["steps"]["bench_report"] = bench_report(args, space_dir, build_dir)
 
 
+TEST_MODES = {"bench-seq": "bench", "record": "record"}
+TEST_TIMEOUT_S = 7200.0  # 시퀀스 9개 × (측정 또는 녹화), 프로세스 하나당 시간 제한은 실행기가 따로 건다
+
+
+def levelbuilder_test(args: argparse.Namespace, build_dir: Path, command: str) -> dict:
+    """언리얼 테스트 실행기 커맨드릿 실행: -run=LevelBuilderTest -mode=bench|record -plan -out. 판정은 C++ 결과 JSON"""
+    mode = TEST_MODES[command]
+    plan_path = build_dir / "results" / "bench_plan.json"
+    if not plan_path.is_file():
+        raise StepError(
+            f"{plan_path} 없음: 먼저 'lb.py {args.space} bench' 로 시퀀스·계획 준비"
+        )
+    out_dir = build_dir / "results"
+    report_path = out_dir / "levelbuilder" / f"levelbuilder_{mode}.json"
+    report_path.unlink(missing_ok=True)
+    cmd = [
+        str(game_exe(args)),
+        str(args.project),
+        "-run=LevelBuilderTest",
+        f"-mode={mode}",
+        f"-plan={plan_path}",
+        f"-out={out_dir}",
+        "-unattended",
+        "-nosplash",
+        "-stdout",
+        "-FullStdOutLogOutput",
+    ]
+    log_path = build_dir / "logs" / f"levelbuilder-{mode}.log"
+    t0 = time.perf_counter()
+    code = run_process(
+        cmd, os.environ.copy(), log_path, max(args.timeout, TEST_TIMEOUT_S)
+    )
+    result = read_json(report_path)
+    ok = code == 0 and bool(result) and result.get("ok") is True
+    return {
+        "ok": ok,
+        "exit_code": code,
+        "s": round(time.perf_counter() - t0, 1),
+        "result": str(report_path),
+        "log": str(log_path),
+        **(
+            {}
+            if ok
+            else {"why": f"커맨드릿 종료 코드 {code}(0 성공, 1 실행 실패, 2 판정 실패)"}
+        ),
+    }
+
+
 REPORT_SOURCES = ("report.py", "quality.py")
 
 
@@ -475,7 +525,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("space", help="공간 id(spaces/<id>)")
     parser.add_argument(
         "command",
-        choices=("setup", *STEPS, "all", "ghost", "bench", "bench-report"),
+        choices=("setup", *STEPS, "all", "ghost", "bench", "bench-report", *TEST_MODES),
     )
     parser.add_argument("--blender", help="blender.exe 경로")
     parser.add_argument("--editor", help="UnrealEditor.exe 경로")
@@ -560,6 +610,10 @@ def main(argv: list[str] | None = None) -> int:
             build_dir = REPO / "build" / args.space
             if args.command == "bench":
                 bench(args, space_dir, build_dir, report)
+            elif args.command in TEST_MODES:
+                report["steps"][args.command] = levelbuilder_test(
+                    args, build_dir, args.command
+                )
             for step in steps_for(args.command):
                 report["steps"][step] = run_step(step, args, space_dir, build_dir)
                 if not report["steps"][step]["ok"]:

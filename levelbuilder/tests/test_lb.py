@@ -107,3 +107,12 @@ def test_report_key_changes_with_inputs():
     assert k == lb.report_key(b"runs", b"plan", "sp100", 1.0)
     assert k != lb.report_key(b"runs2", b"plan", "sp100", 1.0)
     assert k != lb.report_key(b"runs", b"plan", "sp100", 2.0)
+
+
+def test_test_runner_commands_are_not_editor_steps():
+    # bench-seq·record 는 커맨드릿 진입점이라 언리얼 Python 단계로 돌리지 않는다
+    assert lb.steps_for("bench-seq") == []
+    assert lb.steps_for("record") == []
+    assert lb.TEST_MODES == {"bench-seq": "bench", "record": "record"}
+    args = lb.build_parser().parse_args(["dt-space", "record"])
+    assert args.command == "record"

@@ -131,6 +131,38 @@ o = unreal.new_object(unreal.OpeningBlueprintBuilder); o.load_descs(path); o.bui
   쓰지 않음) → 컴파일·저장. 구현체가 0개면 실패, 둘 이상이면 모두에게 넘기고 경고한다.
 - 출시 뒤 사용자 파일로 맵을 만드는 런타임 로딩은 아직 없다. 하게 되면 명세 구조체를 런타임 모듈로 옮기고 JSON 형식은 그대로 쓴다.
 
+## 벤치·녹화 실행기
+
+`ULevelBuilderTestRunner`(에디터 모듈)가 벤치 시퀀스를 늘 별도 게임 프로세스(`-game -RenderOffscreen`)에서 돌린다. 에디터 창(PIE)
+안에서 재면 FPS 가 왜곡되기 때문이다. 커맨드릿과 에디터 메뉴가 같은 실행기를 부르므로 결과가 같다.
+
+```bash
+UnrealEditor-Cmd <uproject> -run=LevelBuilderTest -mode=bench|record|all -map=/Game/Spaces/<Asset>/Bench/L_<Asset>_Bench \
+  -plan=<bench_plan.json> -out=<폴더> [-sequences=<경로,…>] [-filter=Turn|Open] [-resx=1920 -resy=1080 -fps=30 -timeout=900]
+```
+
+- 에디터: Tools > Level Builder > Run Bench / Run Record / Run All. 지금 열린 `/Game/Spaces/<Asset>/…` 맵의 벤치 맵,
+  `Saved/LevelBuilder/<Asset>/bench_plan.json`(공간 파이프라인 `bench` 가 둔 사본), 출력 `Saved/LevelBuilder/<Asset>/` 를 쓴다.
+  진행은 알림 창(취소 가능), 결과는 메시지 로그 `LevelBuilder`.
+- 시퀀스: `-sequences` 가 없으면 맵 폴더의 `LS_*_Bench_*` 전부. `_Bench_Open_<ID>` 는 여닫이, 나머지는 회전 시퀀스다.
+  구간은 시퀀스의 표시 마커 `[마커 i, 마커 i+1)`, 마지막은 시퀀스 끝까지이고 `warmup` 은 통계에서 뺀다.
+- bench: 시퀀스마다 AutomatedPerfTesting(`-gauntlet=AutomatedSequencePerfTest`)을 띄우고 CSV 를 구간별 FPS·GPU 시간으로 낸다.
+  맵·시퀀스는 `-ini:Engine:[/Script/AutomatedPerfTesting.AutomatedSequencePerfTestProjectSettings]:MapsAndSequencesToTest=(…)`
+  명령행 덮어쓰기로 주므로 `DefaultEngine.ini` 를 바꾸지 않는다(2026-11-29 실측으로 등록 확인). 구동 액터가 대상을 못 찾으면
+  (`LEVELBUILDER_DRIVER_NO_TARGET`) 판정 실패다.
+- record: Movie Render Queue 명령행 렌더(`-LevelSequence -MoviePipelineConfig -MoviePipelineLocalExecutorClass=…InProcessExecutor`).
+  프리셋 `<맵 폴더>/MRQ_LevelBuilderRecord` 는 실행기가 만든다(30 fps, 해상도, Deferred 패스, PNG, MP4 `MoviePipelineMP4EncoderOutput`,
+  파일 이름 `{sequence_name}/{sequence_name}.{frame_number}`). 시퀀스마다 MP4 를 `videos/`(여닫이 `open_<ID>.mp4`, 회전 `<방>_turn.mp4`)로
+  옮기고 대표 프레임만 `keep/<시퀀스>/` 에 남긴 뒤 PNG 를 지운다.
+- 판정(대표 프레임, 0~255): 여닫이는 면마다 닫힘 대 열림 평균 차이(계획의 투영 상자 안) > 10 이면 움직임, 닫힘 대 끝 닫힘 ≤ 2 면
+  제자리 복귀, 계획의 `full` 이고 투영 상자가 화면 안이면 전체 보임. 모든 대표 프레임의 색 점(분홍 R>G+60·B>G+40, 초록 G>R+60·G>B+60)이 0.
+- 결과: `<out>/levelbuilder/levelbuilder_bench.json`·`levelbuilder_record.json`, `videos/`, `keep/`, `logs/`. 실행기는 `<out>/levelbuilder/`
+  안에만 쓰고 지운다. `<out>` 이 비었거나 드라이브 루트면 거부하고, 명령행 값에 `"`·줄바꿈·끝 `\` 가 있으면 거부한다.
+- 종료 코드: 0 성공, 1 실행 실패(프로세스·CSV·프레임·영상 없음, 시간 초과, 취소), 2 판정 실패.
+- 실행 중 `Saved/Config/<플랫폼>/GameUserSettings.ini` 를 `Saved/LevelBuilder/GameUserSettings.bak/` 에 백업했다가 되돌린다.
+  `-out` 과 무관한 고정 위치라 강제 종료 뒤 다른 `-out` 으로 돌려도 시작 때 남은 백업을 먼저 복원한다.
+- 그래프·비교 이미지는 만들지 않는다(대표 프레임 PNG 와 JSON 까지).
+
 ## 테스트
 
 ```bash

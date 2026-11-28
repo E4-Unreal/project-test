@@ -1,0 +1,70 @@
+#pragma once
+
+#include "CoreMinimal.h"
+
+/**
+ * 테스트 실행기의 순수 로직(자동화 테스트 대상): 마커 구간, CSV 집계, 화소 판정, 명령행 값 검증.
+ * 프로세스·에셋에 기대지 않는다.
+ */
+namespace LevelBuilderTestLogic
+{
+	struct FMarker
+	{
+		FString Name;
+		double Seconds = 0.0;
+	};
+
+	struct FSegment
+	{
+		FString Name;
+		double Start = 0.0;
+		double End = 0.0;
+	};
+
+	struct FSegmentStats
+	{
+		FString Name;
+		int32 Frames = 0;
+		double FpsMean = 0.0;
+		double FrameMs = 0.0;
+		double GpuMs = 0.0;
+	};
+
+	/** 마커(시각 순으로 정렬) → 구간 [마커 i, 마커 i+1), 마지막은 End 까지 */
+	TArray<FSegment> SegmentsFromMarkers(TArray<FMarker> Markers, double End);
+
+	/** 구간 가운데 시각 */
+	inline double Middle(const FSegment& S) { return (S.Start + S.End) / 2.0; }
+
+	/**
+	 * CSV 프로파일러 출력 → 구간별 FPS·GPU 시간. 프레임 시각은 기록 시작부터 FrameTime 누적.
+	 * 끝에 [HasHeaderRowAtEnd] 가 있으면 그 앞 줄이 머리다. Skip 에 든 구간 이름은 뺀다.
+	 */
+	bool AggregateCsv(const FString& CsvText, const TArray<FSegment>& Segments, const TArray<FString>& Skip,
+		TArray<FSegmentStats>& Out, FString& OutError);
+
+	/** 두 이미지의 평균 절대 화소 차이(0~255, RGB 평균). Uv 는 [u0,v0,u1,v1](0~1)로 자른 영역 */
+	double MeanAbsDiff(const TArray<FColor>& A, const TArray<FColor>& B, int32 Width, int32 Height, const FVector4& Uv);
+
+	/** 분홍(R>G+60 이고 B>G+40)·초록(G>R+60 이고 G>B+60) 색 점 화소 수 */
+	int32 CountColorDots(const TArray<FColor>& Pixels);
+
+	/** 자식 프로세스 명령행 값 검증: 비었거나 " · \r · \n 이 있거나 \ 로 끝나면 거부 */
+	bool IsSafeArg(const FString& Value, FString& OutError);
+
+	/** 따옴표로 감싼 값(IsSafeArg 를 통과한 값만) */
+	FString Quote(const FString& Value);
+
+	/** 출력 폴더 검증: 비었거나 드라이브 루트면 거부 */
+	bool IsSafeOutDir(const FString& Dir, FString& OutError);
+
+	/** 시퀀스 경로 → 시퀀스 이름(LS_…), 개구부 시퀀스면 개구부 id(LS_<Asset>_Bench_Open_<ID>) */
+	FString SequenceName(const FString& Path);
+	FString OpeningIdOf(const FString& SequenceName);
+
+	/** 영상 이름: 여닫이 open_<ID>, 회전 <방>_turn */
+	FString VideoName(const FString& SequenceName);
+
+	/** PNG 파일 읽기(BGRA8 → FColor) */
+	bool LoadPng(const FString& Path, TArray<FColor>& Out, int32& OutWidth, int32& OutHeight);
+}

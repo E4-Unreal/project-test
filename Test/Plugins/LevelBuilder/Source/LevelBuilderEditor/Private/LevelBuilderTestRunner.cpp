@@ -1,0 +1,594 @@
+#include "LevelBuilderTestRunner.h"
+
+#include "AssetRegistry/AssetRegistryModule.h"
+#include "AssetRegistry/IAssetRegistry.h"
+#include "Dom/JsonObject.h"
+#include "FileHelpers.h"
+#include "HAL/FileManager.h"
+#include "HAL/PlatformProcess.h"
+#include "LevelBuilderLog.h"
+#include "LevelBuilderOpeningDriver.h"
+#include "LevelBuilderTestLogic.h"
+#include "LevelSequence.h"
+#include "Misc/FileHelper.h"
+#include "Misc/PackageName.h"
+#include "Misc/Paths.h"
+#include "MoviePipelineDeferredPasses.h"
+#include "MoviePipelineImageSequenceOutput.h"
+#include "MoviePipelineOutputSetting.h"
+#include "MoviePipelinePrimaryConfig.h"
+#include "MovieScene.h"
+#include "Serialization/JsonReader.h"
+#include "Serialization/JsonSerializer.h"
+#include "UObject/Package.h"
+
+using namespace LevelBuilderTestLogic;
+
+namespace
+{
+	const TCHAR* SequenceSection = TEXT("/Script/AutomatedPerfTesting.AutomatedSequencePerfTestProjectSettings");
+	const TCHAR* PresetName = TEXT("MRQ_LevelBuilderRecord");
+	const TCHAR* Mp4OutputClass = TEXT("/Script/MovieRenderPipelineMP4Encoder.MoviePipelineMP4EncoderOutput");
+	const TCHAR* InProcessExecutor = TEXT("/Script/MovieRenderPipelineCore.MoviePipelineInProcessExecutor");
+	const TCHAR* Warmup = TEXT("warmup");
+	constexpr double DefaultMovedMin = 10.0;
+	constexpr double DefaultReturnMax = 2.0;
+
+	FString ObjectPath(const FString& Path)
+	{
+		return Path.Contains(TEXT(".")) ? Path : Path + TEXT(".") + FPackageName::GetShortName(Path);
+	}
+
+	FString EditorCmd()
+	{
+		return FPaths::ConvertRelativePathToFull(FPaths::Combine(FPaths::EngineDir(), TEXT("Binaries/Win64/UnrealEditor-Cmd.exe")));
+	}
+
+	FString ProjectFile()
+	{
+		return FPaths::ConvertRelativePathToFull(FPaths::GetProjectFilePath());
+	}
+
+	TSet<FString> Snapshot(const FString& Dir, const FString& Wildcard)
+	{
+		TArray<FString> Files;
+		IFileManager::Get().FindFiles(Files, *(Dir / Wildcard), true, false);
+		return TSet<FString>(Files);
+	}
+
+	bool WriteJson(const TSharedPtr<FJsonObject>& Obj, const FString& Path)
+	{
+		FString Text;
+		const TSharedRef<TJsonWriter<>> Writer = TJsonWriterFactory<>::Create(&Text);
+		FJsonSerializer::Serialize(Obj.ToSharedRef(), Writer);
+		return FFileHelper::SaveStringToFile(Text, *Path, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);
+	}
+
+	TArray<TSharedPtr<FJsonValue>> NumberArray(std::initializer_list<double> Values)
+	{
+		TArray<TSharedPtr<FJsonValue>> Out;
+		for (double V : Values)
+		{
+			Out.Add(MakeShared<FJsonValueNumber>(V));
+		}
+		return Out;
+	}
+}
+
+FString ULevelBuilderTestRunner::UserSettingsBackupDir() const
+{
+	return FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir() / TEXT("LevelBuilder") / TEXT("GameUserSettings.bak"));
+}
+
+FString ULevelBuilderTestRunner::OutRoot(const FLevelBuilderTestOptions& Options) const
+{
+	return FPaths::ConvertRelativePathToFull(Options.OutDir / TEXT("levelbuilder"));
+}
+
+bool ULevelBuilderTestRunner::Progress(const FString& Step, float Fraction) const
+{
+	UE_LOG(LogLevelBuilder, Display, TEXT("TestRunner: %s (%.0f%%)"), *Step, Fraction * 100.f);
+	return OnProgress && OnProgress(Step, Fraction);
+}
+
+bool ULevelBuilderTestRunner::BackupUserSettings(FString& OutError)
+{
+	if (RestoreUserSettings())
+	{
+		UE_LOG(LogLevelBuilder, Warning, TEXT("TestRunner: restored GameUserSettings.ini left by an interrupted run"));
+	}
+	const FString Config = FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir() / TEXT("Config"));
+	TArray<FString> Dirs;
+	IFileManager::Get().FindFiles(Dirs, *(Config / TEXT("*")), false, true);
+	for (const FString& Dir : Dirs)
+	{
+		const FString Src = Config / Dir / TEXT("GameUserSettings.ini");
+		if (FPaths::FileExists(Src) && IFileManager::Get().Copy(*(UserSettingsBackupDir() / Dir / TEXT("GameUserSettings.ini")), *Src) != COPY_OK)
+		{
+			OutError = FString::Printf(TEXT("backing up %s failed"), *Src);
+			return false;
+		}
+	}
+	return true;
+}
+
+bool ULevelBuilderTestRunner::RestoreUserSettings()
+{
+	const FString Backup = UserSettingsBackupDir();
+	if (!IFileManager::Get().DirectoryExists(*Backup))
+	{
+		return false;
+	}
+	const FString Config = FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir() / TEXT("Config"));
+	TArray<FString> Dirs;
+	IFileManager::Get().FindFiles(Dirs, *(Backup / TEXT("*")), false, true);
+	for (const FString& Dir : Dirs)
+	{
+		IFileManager::Get().Copy(*(Config / Dir / TEXT("GameUserSettings.ini")), *(Backup / Dir / TEXT("GameUserSettings.ini")));
+	}
+	IFileManager::Get().DeleteDirectory(*Backup, false, true);
+	return true;
+}
+
+int32 ULevelBuilderTestRunner::LaunchGame(const FString& Params, float TimeoutSeconds, bool& bOutTimedOut)
+{
+	bOutTimedOut = false;
+	FProcHandle Proc = FPlatformProcess::CreateProc(*EditorCmd(), *Params, false, true, true, nullptr, 0, nullptr, nullptr);
+	if (!Proc.IsValid())
+	{
+		UE_LOG(LogLevelBuilder, Error, TEXT("TestRunner: cannot start %s"), *EditorCmd());
+		return -1;
+	}
+	const double Start = FPlatformTime::Seconds();
+	while (FPlatformProcess::IsProcRunning(Proc))
+	{
+		const double Elapsed = FPlatformTime::Seconds() - Start;
+		bCancelled = bCancelled || (OnProgress && OnProgress(TEXT("running"), -1.f));
+		if (Elapsed > TimeoutSeconds || bCancelled)
+		{
+			bOutTimedOut = Elapsed > TimeoutSeconds;
+			FPlatformProcess::TerminateProc(Proc, true);
+			FPlatformProcess::CloseProc(Proc);
+			return -1;
+		}
+		FPlatformProcess::Sleep(0.5f);
+	}
+	int32 Code = -1;
+	FPlatformProcess::GetProcReturnCode(Proc, &Code);
+	FPlatformProcess::CloseProc(Proc);
+	return Code;
+}
+
+bool ULevelBuilderTestRunner::Prepare(const FLevelBuilderTestOptions& Options, TArray<FSequenceInfo>& Out, FString& OutError)
+{
+	if (!IsSafeOutDir(Options.OutDir, OutError))
+	{
+		return false;
+	}
+	if (!Options.Map.StartsWith(TEXT("/Game/")) || !FPackageName::IsValidLongPackageName(Options.Map) || !IsSafeArg(Options.Map, OutError))
+	{
+		OutError = FString::Printf(TEXT("map '%s' is not a valid /Game/ package path"), *Options.Map);
+		return false;
+	}
+	TSharedPtr<FJsonObject> Plan;
+	if (!Options.PlanPath.IsEmpty())
+	{
+		FString Text;
+		if (!FFileHelper::LoadFileToString(Text, *Options.PlanPath)
+			|| !FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Text), Plan) || !Plan.IsValid())
+		{
+			OutError = FString::Printf(TEXT("cannot read plan %s"), *Options.PlanPath);
+			return false;
+		}
+	}
+	TArray<FString> Paths = Options.Sequences;
+	if (Paths.IsEmpty())
+	{
+		IAssetRegistry& Registry = FModuleManager::LoadModuleChecked<FAssetRegistryModule>("AssetRegistry").Get();
+		const FString Folder = FPackageName::GetLongPackagePath(Options.Map);
+		Registry.ScanPathsSynchronous({Folder}, true);
+		TArray<FAssetData> Assets;
+		Registry.GetAssetsByPath(FName(*Folder), Assets, false);
+		for (const FAssetData& A : Assets)
+		{
+			const FString Name = A.AssetName.ToString();
+			if (A.AssetClassPath == ULevelSequence::StaticClass()->GetClassPathName() && Name.StartsWith(TEXT("LS_")) && Name.Contains(TEXT("_Bench_")))
+			{
+				Paths.Add(A.PackageName.ToString());
+			}
+		}
+		Paths.Sort();
+	}
+	for (const FString& Path : Paths)
+	{
+		FSequenceInfo Info;
+		Info.Path = FPackageName::ObjectPathToPackageName(Path);
+		Info.Name = FPackageName::GetShortName(Info.Path);
+		Info.OpeningId = OpeningIdOf(Info.Name);
+		const bool bOpen = !Info.OpeningId.IsEmpty();
+		if ((Options.Filter == TEXT("Open") && !bOpen) || (Options.Filter == TEXT("Turn") && bOpen))
+		{
+			continue;
+		}
+		if (!IsSafeArg(Info.Path, OutError))
+		{
+			return false;
+		}
+		const ULevelSequence* Seq = LoadObject<ULevelSequence>(nullptr, *ObjectPath(Info.Path));
+		const UMovieScene* Scene = Seq ? Seq->GetMovieScene() : nullptr;
+		if (!Scene)
+		{
+			OutError = FString::Printf(TEXT("cannot load sequence %s"), *Info.Path);
+			return false;
+		}
+		const FFrameRate Tick = Scene->GetTickResolution();
+		Info.Duration = Tick.AsSeconds(Scene->GetPlaybackRange().Size<FFrameNumber>());
+		for (const FMovieSceneMarkedFrame& M : Scene->GetMarkedFrames())
+		{
+			Info.Markers.Add({M.Label, Tick.AsSeconds(M.FrameNumber)});
+		}
+		if (bOpen && Plan.IsValid())
+		{
+			const TSharedPtr<FJsonObject>* Openings = nullptr;
+			const TSharedPtr<FJsonObject>* Entry = nullptr;
+			if (Plan->TryGetObjectField(TEXT("openings"), Openings) && (*Openings)->TryGetObjectField(Info.OpeningId, Entry))
+			{
+				Info.Plan = *Entry;
+			}
+		}
+		Out.Add(MoveTemp(Info));
+	}
+	if (Out.IsEmpty())
+	{
+		OutError = FString::Printf(TEXT("no sequences to run (map %s, filter '%s')"), *Options.Map, *Options.Filter);
+		return false;
+	}
+	return true;
+}
+
+TSharedPtr<FJsonObject> ULevelBuilderTestRunner::BenchOne(const FLevelBuilderTestOptions& Options, const FSequenceInfo& Seq)
+{
+	TSharedPtr<FJsonObject> Row = MakeShared<FJsonObject>();
+	Row->SetStringField(TEXT("sequence"), Seq.Path);
+	const FString CsvDir = FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir() / TEXT("Profiling") / TEXT("CSV"));
+	const TSet<FString> Before = Snapshot(CsvDir, TEXT("*.csv"));
+	const FString Log = OutRoot(Options) / TEXT("logs") / FString::Printf(TEXT("bench_%s.log"), *Seq.Name);
+	// 맵·시퀀스는 -ini: 덮어쓰기로(ini 파일을 바꾸지 않음). 구조체 값 안에는 따옴표를 쓰지 않는다
+	const FString Combo = FString::Printf(TEXT("(ComboName=%s,Map=%s,Sequence=%s)"), *Seq.Name, *ObjectPath(Options.Map), *ObjectPath(Seq.Path));
+	const FString Params = FString::Join(TArray<FString>{
+		Quote(ProjectFile()), TEXT("-game"), TEXT("-RenderOffscreen"), TEXT("-unattended"), TEXT("-nosound"), TEXT("-nosplash"),
+		FString::Printf(TEXT("-ResX=%d"), Options.ResX), FString::Printf(TEXT("-ResY=%d"), Options.ResY), TEXT("-ForceRes"),
+		TEXT("-gauntlet=AutomatedSequencePerfTest"), TEXT("-AutomatedPerfTest.TestID"), TEXT("-AutomatedPerfTest.DoCSVProfiler"), TEXT("-csvGpuStats"),
+		Quote(TEXT("-ExecCmds=r.VSync 0,t.MaxFPS 0,r.GPUCsvStatsEnabled 1")),
+		Quote(FString::Printf(TEXT("-ini:Engine:[%s]:MapsAndSequencesToTest=%s"), SequenceSection, *Combo)),
+		Quote(FString::Printf(TEXT("-ini:Engine:[%s]:CSVOutputMode=Separate"), SequenceSection)),
+		Quote(TEXT("-ABSLOG=") + Log)}, TEXT(" "));
+	const double T0 = FPlatformTime::Seconds();
+	bool bTimedOut = false;
+	const int32 Code = LaunchGame(Params, Options.TimeoutSeconds, bTimedOut);
+	Row->SetNumberField(TEXT("exit"), Code);
+	Row->SetBoolField(TEXT("timed_out"), bTimedOut);
+	Row->SetNumberField(TEXT("seconds"), FMath::RoundToDouble((FPlatformTime::Seconds() - T0) * 10.0) / 10.0);
+	Row->SetStringField(TEXT("log"), Log);
+
+	FString LogText;
+	FFileHelper::LoadFileToString(LogText, *Log);
+	Row->SetBoolField(TEXT("no_target"), LogText.Contains(ALevelBuilderOpeningDriver::NoTargetMarker));
+
+	FString CsvFile;
+	for (const FString& F : Snapshot(CsvDir, TEXT("*.csv")))
+	{
+		if (!Before.Contains(F) && F.Contains(TEXT("_Sequence_") + Seq.Name))
+		{
+			CsvFile = CsvDir / F;
+		}
+	}
+	if (CsvFile.IsEmpty())
+	{
+		Row->SetStringField(TEXT("error"), FString::Printf(TEXT("no CSV (exit %d), log %s"), Code, *Log));
+		return Row;
+	}
+	Row->SetStringField(TEXT("csv"), CsvFile);
+	TArray<FMarker> Markers;
+	for (const auto& M : Seq.Markers)
+	{
+		Markers.Add({M.Key, M.Value});
+	}
+	FString CsvText, Error;
+	TArray<FSegmentStats> Stats;
+	FFileHelper::LoadFileToString(CsvText, *CsvFile);
+	if (!AggregateCsv(CsvText, SegmentsFromMarkers(Markers, Seq.Duration), {Warmup}, Stats, Error))
+	{
+		Row->SetStringField(TEXT("error"), Error);
+		return Row;
+	}
+	TSharedPtr<FJsonObject> Segs = MakeShared<FJsonObject>();
+	for (const FSegmentStats& S : Stats)
+	{
+		TSharedPtr<FJsonObject> O = MakeShared<FJsonObject>();
+		O->SetNumberField(TEXT("frames"), S.Frames);
+		O->SetNumberField(TEXT("fps_mean"), FMath::RoundToDouble(S.FpsMean * 10.0) / 10.0);
+		O->SetNumberField(TEXT("frame_ms"), FMath::RoundToDouble(S.FrameMs * 100.0) / 100.0);
+		O->SetNumberField(TEXT("gpu_ms"), FMath::RoundToDouble(S.GpuMs * 100.0) / 100.0);
+		Segs->SetObjectField(S.Name, O);
+	}
+	Row->SetObjectField(TEXT("segments"), Segs);
+	return Row;
+}
+
+bool ULevelBuilderTestRunner::EnsureRecordPreset(const FLevelBuilderTestOptions& Options, FString& OutPresetPath, FString& OutError)
+{
+	const FString Package = FPackageName::GetLongPackagePath(Options.Map) / PresetName;
+	OutPresetPath = ObjectPath(Package);
+	UMoviePipelinePrimaryConfig* Config = LoadObject<UMoviePipelinePrimaryConfig>(nullptr, *OutPresetPath, nullptr, LOAD_NoWarn | LOAD_Quiet);
+	if (!Config)
+	{
+		UPackage* Pkg = CreatePackage(*Package);
+		Config = NewObject<UMoviePipelinePrimaryConfig>(Pkg, PresetName, RF_Public | RF_Standalone | RF_Transactional);
+		FAssetRegistryModule::AssetCreated(Config);
+	}
+	auto* Output = Cast<UMoviePipelineOutputSetting>(Config->FindOrAddSettingByClass(UMoviePipelineOutputSetting::StaticClass()));
+	Output->OutputDirectory.Path = OutRoot(Options) / TEXT("frames");
+	Output->FileNameFormat = TEXT("{sequence_name}/{sequence_name}.{frame_number}");
+	Output->OutputResolution = FIntPoint(Options.ResX, Options.ResY);
+	Output->bUseCustomFrameRate = true;
+	Output->OutputFrameRate = FFrameRate(Options.Fps, 1);
+	Output->bOverrideExistingOutput = true;
+	Config->FindOrAddSettingByClass(UMoviePipelineDeferredPassBase::StaticClass());
+	Config->FindOrAddSettingByClass(UMoviePipelineImageSequenceOutput_PNG::StaticClass());
+	// MP4 출력 공개 헤더가 비공개 헤더를 포함해 직접 쓸 수 없으므로 클래스 경로로 불러온다
+	UClass* Mp4 = StaticLoadClass(UMoviePipelineSetting::StaticClass(), nullptr, Mp4OutputClass);
+	if (!Mp4)
+	{
+		OutError = FString::Printf(TEXT("%s not found (MovieRenderPipeline plugin)"), Mp4OutputClass);
+		return false;
+	}
+	Config->FindOrAddSettingByClass(Mp4);
+	Config->MarkPackageDirty();
+	if (!UEditorLoadingAndSavingUtils::SavePackages({Config->GetPackage()}, false))
+	{
+		OutError = FString::Printf(TEXT("saving %s failed"), *Package);
+		return false;
+	}
+	return true;
+}
+
+TSharedPtr<FJsonObject> ULevelBuilderTestRunner::RecordOne(const FLevelBuilderTestOptions& Options, const FSequenceInfo& Seq,
+	const FString& Preset, bool& bOutJudgeOk)
+{
+	bOutJudgeOk = true;
+	TSharedPtr<FJsonObject> Row = MakeShared<FJsonObject>();
+	Row->SetStringField(TEXT("sequence"), Seq.Path);
+	const FString Root = OutRoot(Options);
+	const FString Frames = Root / TEXT("frames") / Seq.Name;
+	IFileManager::Get().DeleteDirectory(*Frames, false, true); // 실행기 출력 폴더 안에서만 지운다
+	const FString Log = Root / TEXT("logs") / FString::Printf(TEXT("record_%s.log"), *Seq.Name);
+	const FString Params = FString::Join(TArray<FString>{
+		Quote(ProjectFile()), ObjectPath(Options.Map), TEXT("-game"),
+		TEXT("-LevelSequence=") + ObjectPath(Seq.Path), TEXT("-MoviePipelineConfig=") + Preset,
+		TEXT("-MoviePipelineLocalExecutorClass=") + FString(InProcessExecutor),
+		TEXT("-RenderOffscreen"), TEXT("-unattended"), TEXT("-nosound"), TEXT("-nosplash"),
+		FString::Printf(TEXT("-ResX=%d"), Options.ResX), FString::Printf(TEXT("-ResY=%d"), Options.ResY), TEXT("-ForceRes"),
+		TEXT("-NoLoadingScreen"), TEXT("-NoScreenMessages"), Quote(TEXT("-ABSLOG=") + Log)}, TEXT(" "));
+	const double T0 = FPlatformTime::Seconds();
+	bool bTimedOut = false;
+	const int32 Code = LaunchGame(Params, Options.TimeoutSeconds, bTimedOut);
+	Row->SetNumberField(TEXT("exit"), Code);
+	Row->SetBoolField(TEXT("timed_out"), bTimedOut);
+	Row->SetNumberField(TEXT("seconds"), FMath::RoundToDouble((FPlatformTime::Seconds() - T0) * 10.0) / 10.0);
+	Row->SetStringField(TEXT("log"), Log);
+
+	TArray<FString> Pngs;
+	IFileManager::Get().FindFiles(Pngs, *(Frames / TEXT("*.png")), true, false);
+	const int32 Expected = FMath::RoundToInt(Seq.Duration * Options.Fps);
+	Row->SetNumberField(TEXT("png_frames"), Pngs.Num());
+	Row->SetNumberField(TEXT("expected_frames"), Expected);
+	TArray<FString> Mp4s;
+	IFileManager::Get().FindFilesRecursive(Mp4s, *Frames, TEXT("*.mp4"), true, false);
+	if (Mp4s.Num() == 1)
+	{
+		const FString Video = Root / TEXT("videos") / (VideoName(Seq.Name) + TEXT(".mp4"));
+		IFileManager::Get().Move(*Video, *Mp4s[0], true, true);
+		Row->SetStringField(TEXT("video"), Video);
+	}
+	if (Pngs.Num() < Expected || Mp4s.Num() != 1)
+	{
+		Row->SetStringField(TEXT("error"), FString::Printf(TEXT("frames %d/%d, mp4 %d (exit %d), log %s"), Pngs.Num(), Expected, Mp4s.Num(), Code, *Log));
+		IFileManager::Get().DeleteDirectory(*Frames, false, true);
+		return Row;
+	}
+
+	// 대표 프레임: 여닫이는 면·구간 가운데(계획), 회전은 마커 구간 가운데
+	TArray<TPair<FString, double>> Picks;
+	const TSharedPtr<FJsonObject>* FramesS = nullptr;
+	if (Seq.Plan.IsValid() && Seq.Plan->TryGetObjectField(TEXT("frames_s"), FramesS))
+	{
+		for (const auto& Face : (*FramesS)->Values)
+		{
+			for (const auto& Part : Face.Value->AsObject()->Values)
+			{
+				Picks.Add({Face.Key + TEXT(".") + Part.Key, Part.Value->AsNumber()});
+			}
+		}
+	}
+	else
+	{
+		TArray<FMarker> Markers;
+		for (const auto& M : Seq.Markers)
+		{
+			Markers.Add({M.Key, M.Value});
+		}
+		for (const FSegment& S : SegmentsFromMarkers(Markers, Seq.Duration))
+		{
+			Picks.Add({S.Name, Middle(S)});
+		}
+	}
+	TMap<FString, TArray<FColor>> Images;
+	int32 W = 0, H = 0;
+	int32 Dots = 0;
+	TSharedPtr<FJsonObject> Kept = MakeShared<FJsonObject>();
+	for (const auto& Pick : Picks)
+	{
+		const int32 Frame = FMath::RoundToInt(Pick.Value * Options.Fps);
+		const FString Src = Frames / FString::Printf(TEXT("%s.%04d.png"), *Seq.Name, Frame);
+		const FString Dst = Root / TEXT("keep") / Seq.Name / (Pick.Key + TEXT(".png"));
+		TArray<FColor> Px;
+		if (!LoadPng(Src, Px, W, H) || IFileManager::Get().Copy(*Dst, *Src) != COPY_OK)
+		{
+			Row->SetStringField(TEXT("error"), FString::Printf(TEXT("representative frame %s missing"), *Src));
+			bOutJudgeOk = false;
+			continue;
+		}
+		Dots += CountColorDots(Px);
+		Kept->SetStringField(Pick.Key, Dst);
+		Images.Add(Pick.Key, MoveTemp(Px));
+	}
+	IFileManager::Get().DeleteDirectory(*Frames, false, true); // 대표 프레임만 남긴다
+	Row->SetObjectField(TEXT("frames"), Kept);
+	Row->SetNumberField(TEXT("color_dots"), Dots);
+	bOutJudgeOk &= Dots == 0;
+
+	if (!Seq.OpeningId.IsEmpty())
+	{
+		TSharedPtr<FJsonObject> Faces = MakeShared<FJsonObject>();
+		const TSharedPtr<FJsonObject>* PlanFaces = nullptr;
+		const bool bHasPlan = Seq.Plan.IsValid() && Seq.Plan->TryGetObjectField(TEXT("faces"), PlanFaces);
+		const double MovedMin = bHasPlan ? Seq.Plan->GetNumberField(TEXT("moved_min")) : DefaultMovedMin;
+		const double ReturnMax = bHasPlan ? Seq.Plan->GetNumberField(TEXT("return_max")) : DefaultReturnMax;
+		for (const TCHAR* Face : {TEXT("open"), TEXT("back")})
+		{
+			FVector4 Uv(0, 0, 1, 1);
+			bool bFull = false;
+			FString Why = bHasPlan ? FString() : TEXT("no plan: visibility unknown");
+			const TSharedPtr<FJsonObject>* F = nullptr;
+			if (bHasPlan && (*PlanFaces)->TryGetObjectField(Face, F))
+			{
+				const TArray<TSharedPtr<FJsonValue>>& Box = (*F)->GetArrayField(TEXT("screen_box"));
+				Uv = FVector4(Box[0]->AsNumber(), Box[1]->AsNumber(), Box[2]->AsNumber(), Box[3]->AsNumber());
+				bFull = (*F)->GetBoolField(TEXT("full")) && Uv.X >= 0 && Uv.Y >= 0 && Uv.Z <= 1 && Uv.W <= 1;
+				Why = (*F)->GetStringField(TEXT("reason"));
+			}
+			const FString P = FString(Face) + TEXT(".");
+			const TArray<FColor>* Closed = Images.Find(P + TEXT("closed"));
+			const TArray<FColor>* Open = Images.Find(P + TEXT("open"));
+			const TArray<FColor>* End = Images.Find(P + TEXT("closed_end"));
+			const double Moved = Closed && Open ? MeanAbsDiff(*Closed, *Open, W, H, Uv) : -1.0;
+			const double Back = Closed && End ? MeanAbsDiff(*Closed, *End, W, H, Uv) : -1.0;
+			TSharedPtr<FJsonObject> O = MakeShared<FJsonObject>();
+			O->SetNumberField(TEXT("moved_diff"), FMath::RoundToDouble(Moved * 100.0) / 100.0);
+			O->SetBoolField(TEXT("moved"), Moved > MovedMin);
+			O->SetNumberField(TEXT("return_diff"), FMath::RoundToDouble(Back * 100.0) / 100.0);
+			O->SetBoolField(TEXT("returned"), Back >= 0.0 && Back <= ReturnMax);
+			O->SetBoolField(TEXT("full_view"), bFull);
+			O->SetStringField(TEXT("reason"), Why);
+			O->SetArrayField(TEXT("screen_box"), NumberArray({Uv.X, Uv.Y, Uv.Z, Uv.W}));
+			Faces->SetObjectField(Face, O);
+			bOutJudgeOk &= Moved > MovedMin && Back >= 0.0 && Back <= ReturnMax && bFull;
+		}
+		Row->SetObjectField(TEXT("faces"), Faces);
+	}
+	Row->SetBoolField(TEXT("ok"), bOutJudgeOk);
+	return Row;
+}
+
+int32 ULevelBuilderTestRunner::Finish(const FString& Mode, const FLevelBuilderTestOptions& Options, TSharedPtr<FJsonObject> Report, int32 Code)
+{
+	RestoreUserSettings();
+	FString Unsafe;
+	if (!IsSafeOutDir(Options.OutDir, Unsafe))
+	{
+		UE_LOG(LogLevelBuilder, Error, TEXT("TestRunner: %s; no report written"), *Unsafe);
+		LastReport.Reset();
+		return Code;
+	}
+	Report->SetNumberField(TEXT("exit_code"), Code);
+	Report->SetBoolField(TEXT("ok"), Code == ExitOk);
+	Report->SetBoolField(TEXT("cancelled"), bCancelled);
+	LastReport = OutRoot(Options) / FString::Printf(TEXT("levelbuilder_%s.json"), *Mode);
+	if (!WriteJson(Report, LastReport))
+	{
+		UE_LOG(LogLevelBuilder, Error, TEXT("TestRunner: writing %s failed"), *LastReport);
+		return ExitRunFailed;
+	}
+	UE_LOG(LogLevelBuilder, Display, TEXT("TestRunner: %s done, exit %d, report %s"), *Mode, Code, *LastReport);
+	return Code;
+}
+
+int32 ULevelBuilderTestRunner::RunBench(const FLevelBuilderTestOptions& Options)
+{
+	bCancelled = false;
+	TSharedPtr<FJsonObject> Report = MakeShared<FJsonObject>();
+	Report->SetStringField(TEXT("mode"), TEXT("bench"));
+	Report->SetStringField(TEXT("map"), Options.Map);
+	TArray<FSequenceInfo> Seqs;
+	FString Error;
+	if (!Prepare(Options, Seqs, Error) || !BackupUserSettings(Error))
+	{
+		Report->SetStringField(TEXT("error"), Error);
+		return Finish(TEXT("bench"), Options, Report, ExitRunFailed);
+	}
+	TSharedPtr<FJsonObject> Rows = MakeShared<FJsonObject>();
+	int32 Code = ExitOk;
+	for (int32 i = 0; i < Seqs.Num() && !bCancelled; ++i)
+	{
+		Progress(FString::Printf(TEXT("bench %s"), *Seqs[i].Name), float(i) / Seqs.Num());
+		TSharedPtr<FJsonObject> Row = BenchOne(Options, Seqs[i]);
+		if (Row->HasField(TEXT("error")))
+		{
+			Code = ExitRunFailed;
+		}
+		else if (Row->GetBoolField(TEXT("no_target")))
+		{
+			Code = FMath::Max(Code, ExitJudgeFailed);
+		}
+		Rows->SetObjectField(Seqs[i].Name, Row);
+	}
+	Report->SetObjectField(TEXT("sequences"), Rows);
+	return Finish(TEXT("bench"), Options, Report, bCancelled ? ExitRunFailed : Code);
+}
+
+int32 ULevelBuilderTestRunner::RunRecord(const FLevelBuilderTestOptions& Options)
+{
+	bCancelled = false;
+	TSharedPtr<FJsonObject> Report = MakeShared<FJsonObject>();
+	Report->SetStringField(TEXT("mode"), TEXT("record"));
+	Report->SetStringField(TEXT("map"), Options.Map);
+	TArray<FSequenceInfo> Seqs;
+	FString Error, Preset;
+	if (!Prepare(Options, Seqs, Error) || !EnsureRecordPreset(Options, Preset, Error) || !BackupUserSettings(Error))
+	{
+		Report->SetStringField(TEXT("error"), Error);
+		return Finish(TEXT("record"), Options, Report, ExitRunFailed);
+	}
+	Report->SetStringField(TEXT("preset"), Preset);
+	TSharedPtr<FJsonObject> Rows = MakeShared<FJsonObject>();
+	int32 Code = ExitOk;
+	for (int32 i = 0; i < Seqs.Num() && !bCancelled; ++i)
+	{
+		Progress(FString::Printf(TEXT("record %s"), *Seqs[i].Name), float(i) / Seqs.Num());
+		bool bJudgeOk = true;
+		TSharedPtr<FJsonObject> Row = RecordOne(Options, Seqs[i], Preset, bJudgeOk);
+		if (Row->HasField(TEXT("error")))
+		{
+			Code = ExitRunFailed;
+		}
+		else if (!bJudgeOk)
+		{
+			Code = FMath::Max(Code, ExitJudgeFailed);
+		}
+		Rows->SetObjectField(Seqs[i].Name, Row);
+	}
+	Report->SetObjectField(TEXT("sequences"), Rows);
+	return Finish(TEXT("record"), Options, Report, bCancelled ? ExitRunFailed : Code);
+}
+
+int32 ULevelBuilderTestRunner::RunAll(const FLevelBuilderTestOptions& Options)
+{
+	const int32 Bench = RunBench(Options);
+	if (bCancelled)
+	{
+		return Bench;
+	}
+	const int32 Record = RunRecord(Options);
+	return Bench == ExitRunFailed || Record == ExitRunFailed ? ExitRunFailed : FMath::Max(Bench, Record);
+}

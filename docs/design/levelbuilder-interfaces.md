@@ -32,6 +32,12 @@
 | FLevelBuilderResult | 구조체 | LevelBuilderEditor | 빌드 결과(성공, 단계별 수, 경고·오류 문구). Python 이 그대로 읽는다 | - | T4 | - |
 | FLevelBuilderMeshImporter | 구조체 | LevelBuilderEditor | 두 빌더가 함께 쓰는 메시 임포터(내부용, Private). 상태 없는 정적 함수 묶음 | - | T4 | - |
 | FLevelBuilderRootGuard | 구조체 | LevelBuilderEditor | 빌드 동안 빌더 객체를 GC 에서 지키는 범위 객체(내부용, Private). 맵을 새로 열 때 도는 GC 대비 | - | T4 | - |
+| ULevelBuilderTestRunner | UObject | LevelBuilderEditor | 벤치·녹화 실행기(상태: 마지막 보고서·취소). 커맨드릿과 Tools 메뉴가 같은 객체를 부른다. 프로세스 실행은 protected virtual(LaunchGame) | - | T8 | - |
+| FLevelBuilderTestOptions | 구조체 | LevelBuilderEditor | 실행기 옵션(맵·시퀀스·필터·해상도·출력·계획·시간 제한) | - | T8 | - |
+| ULevelBuilderTestCommandlet | UObject | LevelBuilderEditor | 헤드리스 진입점(-run=LevelBuilderTest), 종료 코드 0·1·2 | - | T8 | - |
+| FMarker | 구조체 | LevelBuilderEditor | 실행기 순수 로직(내부용, Private): 시퀀스 구간 마커 | - | T8 | - |
+| FSegment | 구조체 | LevelBuilderEditor | 실행기 순수 로직(내부용, Private): 마커 구간 [i, i+1) | - | T8 | - |
+| FSegmentStats | 구조체 | LevelBuilderEditor | 실행기 순수 로직(내부용, Private): 구간별 FPS·GPU 시간 | - | T8 | - |
 
 ## 대안 비교
 
@@ -50,3 +56,4 @@
 - 2026-11-28 처음 작성: T3(런타임 계약·기본 컴포넌트·TestTools 대역)
 - 2026-11-28 T4: 에디터 모듈(명세·설정·BP 빌더·레벨 빌더)
 - 2026-11-29 T7: 여닫이 구동 액터
+- 2026-11-29 T8: 테스트 실행기(bench·record, 커맨드릿, Tools 메뉴)

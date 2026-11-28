@@ -43,6 +43,7 @@ uv run --script levelbuilder/lb.py <id> all            # parts → level → che
 uv run --script levelbuilder/lb.py <id> ghost [--ghost-variants current,fxaa]   # 카메라 이동 잔상 진단(all 에 없음)
 uv run --script levelbuilder/lb.py <id> bench [--variants sp100,sp50] [--resolutions 1280x720] [--resume]  # 방별 성능·화질(all 에 없음)
 uv run --script levelbuilder/lb.py <id> bench-report [--force]               # 측정 없이 보고서만(결과 같으면 건너뜀)
+uv run --script levelbuilder/lb.py <id> {bench-seq|record}   # 언리얼 테스트 실행기(구간 FPS / MRQ 영상·판정), bench 가 준비한 시퀀스로
 uv run --script levelbuilder/lb.py <id> {parts|level|check|capture} \
   [--blender EXE] [--editor EXE] [--project .uproject] [--scalability 0,1,2,3,4] [--rebuild-shared] [--timeout s]
 uvx --with pytest-xdist --with pyyaml==6.0.3 --with psutil --with numpy --with pillow --with matplotlib   pytest -n auto --dist loadfile -q levelbuilder/tests   # 공간마다 expect.yaml 로 매개변수화
@@ -195,7 +196,15 @@ uvx --with pytest-xdist --with pyyaml==6.0.3 --with psutil --with numpy --with p
     공간이 모자라면 벽 앞 여유까지만 물리고 시야각을 최대 110° 까지 넓히며, 그래도 안 되면 `full: false` 와 이유를 남긴다.
     건물 밖 카메라는 벽 바깥면(중심선 ± 두께/2)·건물 외곽에서 여유 반경 0.12 m 이상이어야 한다. dt-space 는 7개 개구부의
     두 면 모두 90° 로 전체가 보인다.
-  - 측정·녹화는 언리얼 테스트 실행기(`LevelBuilderTest` 커맨드릿)가 한다. 계획은 `results/bench_plan.json` 의 `openings`.
+  - 측정·녹화는 언리얼 테스트 실행기(`LevelBuilderTest` 커맨드릿, `lb.py <id> bench-seq|record`)가 한다. 계획은
+    `results/bench_plan.json` 의 `openings`. 결과는 `results/levelbuilder/`(JSON, `videos/`, `keep/` 대표 프레임).
+  - 첫 실행(2026-11-29, dt-space, 1080p sp50·블러 끔, `-mode=all`): bench 9개 모두 CSV·구간 FPS(여닫이 구간 39~58 FPS,
+    구동 액터 대상 없음 0). record 9개 모두 영상(여닫이 17 s·510장, 회전 31 s·930장), 색 점 0, 14개 면 모두 전체 보임.
+    판정 실패 2건(종료 코드 2):
+    - N1 움직임: 두 면 8.8·8.4 < 10. 창이 실제로 열리는 것은 대표 프레임으로 확인했다. 움직이는 칸(위걸이 0.43 m)이 창 전체 상자의
+      일부라 상자 평균이 낮다(판정 영역을 움직이는 부품으로 좁힐지는 정하지 않음).
+    - D1 back 면 제자리 복귀: 2.54 > 2. 문 자리 차이가 아니라 화면 전체가 고르게 밝아졌다(평균 +1.37). 문을 연 동안 들어온
+      빛을 Lumen GI 가 닫힌 뒤 0.5 s 안에 다 되돌리지 못한 것으로 본다.
 - 멈춘 직후 FPS 저하(2026-11-28 확인): 멈춘 뒤 6 s 동안 0.5 s 묶음 FPS 가 평평하다(회복 없음). 커지는 것은 Lights 패스이고
   회전하는 동안 늘어 멈춘 방향에서 그대로다. 다시 계산하는 비용이 아니라 멈춘 시선 방향의 조명 영향 범위 차이다.
 - 기본 내부 해상도: 1080p 창은 엔진 기본(디스플레이 해상도 기준)으로 약 75 % 로 그리고 720p 는 100 % 로 그린다

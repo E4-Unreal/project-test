@@ -24,7 +24,15 @@ public class LevelBuilderEditor : ModuleRules
 			"PhysicsCore",
 			"StaticMeshEditor",
 			"UnrealEd",
-			"LevelBuilderTestTools"
+			"LevelBuilderTestTools",
+			"ImageWrapper",
+			"LevelSequence",
+			"MovieScene",
+			"MovieRenderPipelineCore",
+			"MovieRenderPipelineRenderPasses",
+			"ToolMenus",
+			"Slate",
+			"SlateCore"
 		});
 	}
 }

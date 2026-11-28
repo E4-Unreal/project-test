@@ -1,0 +1,153 @@
+// 테스트 실행기 순수 로직 테스트(LevelBuilder.Editor.TestRunner.*). 실제 프로세스 실행은 검증 단계의 실측으로 확인한다.
+// 기대값은 계획의 구간 정의([마커 i, 마커 i+1)), 색 점 식, 판정 기준(움직임 > 10, 복귀 ≤ 2)과 손으로 만든 견본의 리터럴이다.
+
+#include "HAL/FileManager.h"
+#include "LevelBuilderTestLogic.h"
+#include "LevelBuilderTestRunner.h"
+#include "Misc/AutomationTest.h"
+#include "Misc/FileHelper.h"
+#include "Misc/Paths.h"
+
+#if WITH_DEV_AUTOMATION_TESTS
+
+using namespace LevelBuilderTestLogic;
+
+namespace LevelBuilderRunnerTests
+{
+	constexpr EAutomationTestFlags Flags = EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter;
+
+	TArray<FColor> Solid(int32 W, int32 H, FColor C)
+	{
+		TArray<FColor> Px;
+		Px.Init(C, W * H);
+		return Px;
+	}
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FLevelBuilderRunnerSegmentsTest, "LevelBuilder.Editor.TestRunner.Segments", LevelBuilderRunnerTests::Flags)
+
+bool FLevelBuilderRunnerSegmentsTest::RunTest(const FString& Parameters)
+{
+	// 여닫이 마커(일부, 순서 섞음) → [마커 i, 마커 i+1), 마지막은 끝(17 s)까지
+	const TArray<FSegment> S = SegmentsFromMarkers(
+		{{TEXT("open.opening"), 4.0}, {TEXT("warmup"), 0.0}, {TEXT("open.closed"), 3.0}, {TEXT("back.closed_end"), 16.0}}, 17.0);
+	if (!TestEqual(TEXT("four segments"), S.Num(), 4))
+	{
+		return false;
+	}
+	TestEqual(TEXT("first is warmup"), S[0].Name, FString(TEXT("warmup")));
+	TestEqual(TEXT("warmup ends at 3"), S[0].End, 3.0);
+	TestEqual(TEXT("open.closed 3..4"), S[1].End, 4.0);
+	TestEqual(TEXT("open.opening runs to the next marker"), S[2].End, 16.0);
+	TestEqual(TEXT("last runs to the end"), S[3].End, 17.0);
+	TestEqual(TEXT("middle of open.closed"), Middle(S[1]), 3.5);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FLevelBuilderRunnerCsvTest, "LevelBuilder.Editor.TestRunner.Csv", LevelBuilderRunnerTests::Flags)
+
+bool FLevelBuilderRunnerCsvTest::RunTest(const FString& Parameters)
+{
+	// 견본: 프레임 4개(25·25·50·50 ms, 누적 0.025·0.05·0.1·0.15 s), GPU 20·20·40·40, 머리는 끝(HasHeaderRowAtEnd)
+	const FString Csv = TEXT("FrameTime,GPUTime,Other\n25,20,1\n25,20,1\n50,40,1\n50,40,1\nFrameTime,GPUTime,Other\n[HasHeaderRowAtEnd],1\n");
+	TArray<FSegmentStats> Out;
+	FString Error;
+	const TArray<FSegment> Segs = {{TEXT("warmup"), 0.0, 0.06}, {TEXT("fast"), 0.0, 0.06}, {TEXT("slow"), 0.06, 0.2}};
+	// warmup 과 fast 가 겹치면 앞 구간(warmup)이 프레임을 가져간다: 겹치지 않게 다시
+	const TArray<FSegment> Clean = {{TEXT("warmup"), 0.0, 0.03}, {TEXT("fast"), 0.03, 0.06}, {TEXT("slow"), 0.06, 0.2}};
+	if (!TestTrue(TEXT("parses"), AggregateCsv(Csv, Clean, {TEXT("warmup")}, Out, Error)))
+	{
+		AddError(Error);
+		return false;
+	}
+	if (!TestEqual(TEXT("warmup skipped"), Out.Num(), 2))
+	{
+		return false;
+	}
+	TestEqual(TEXT("fast frames"), Out[0].Frames, 1);
+	TestNearlyEqual(TEXT("fast fps = 1000/25"), Out[0].FpsMean, 40.0, 1e-6);
+	TestEqual(TEXT("slow frames"), Out[1].Frames, 2);
+	TestNearlyEqual(TEXT("slow fps = 1000/50"), Out[1].FpsMean, 20.0, 1e-6);
+	TestNearlyEqual(TEXT("slow gpu"), Out[1].GpuMs, 40.0, 1e-6);
+	TestFalse(TEXT("no FrameTime column fails"), AggregateCsv(TEXT("A,B\n1,2\n"), Segs, {}, Out, Error));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FLevelBuilderRunnerJudgeTest, "LevelBuilder.Editor.TestRunner.Judge", LevelBuilderRunnerTests::Flags)
+
+bool FLevelBuilderRunnerJudgeTest::RunTest(const FString& Parameters)
+{
+	using namespace LevelBuilderRunnerTests;
+	const int32 W = 10, H = 10;
+	const TArray<FColor> Closed = Solid(W, H, FColor(100, 100, 100));
+	TArray<FColor> Open = Closed;
+	for (int32 y = 0; y < 5; ++y) // 왼쪽 위 5×5 를 160 으로(문짝이 움직인 자리)
+	{
+		for (int32 x = 0; x < 5; ++x)
+		{
+			Open[y * W + x] = FColor(160, 160, 160);
+		}
+	}
+	TestNearlyEqual(TEXT("whole frame diff = 60 * 25 / 100"), MeanAbsDiff(Closed, Open, W, H, FVector4(0, 0, 1, 1)), 15.0, 1e-6);
+	TestNearlyEqual(TEXT("box diff = 60"), MeanAbsDiff(Closed, Open, W, H, FVector4(0, 0, 0.5, 0.5)), 60.0, 1e-6);
+	TestNearlyEqual(TEXT("outside box = 0"), MeanAbsDiff(Closed, Open, W, H, FVector4(0.5, 0.5, 1, 1)), 0.0, 1e-6);
+	TestTrue(TEXT("moved when > 10"), MeanAbsDiff(Closed, Open, W, H, FVector4(0, 0, 0.5, 0.5)) > 10.0);
+	TArray<FColor> Back = Closed;
+	Back[0] = FColor(101, 101, 101);
+	TestTrue(TEXT("returned when <= 2"), MeanAbsDiff(Closed, Back, W, H, FVector4(0, 0, 1, 1)) <= 2.0);
+	TestEqual(TEXT("size mismatch is -1"), MeanAbsDiff(Closed, Solid(2, 2, FColor::Black), W, H, FVector4(0, 0, 1, 1)), -1.0);
+
+	TArray<FColor> Dots = Closed;
+	Dots[1] = FColor(220, 80, 200);  // 분홍: R>G+60, B>G+40
+	Dots[2] = FColor(40, 200, 60);   // 초록: G>R+60, G>B+60
+	Dots[3] = FColor(200, 150, 100); // 주황: 해당 없음
+	TestEqual(TEXT("two color dots"), CountColorDots(Dots), 2);
+	TestEqual(TEXT("grey has none"), CountColorDots(Closed), 0);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FLevelBuilderRunnerArgsTest, "LevelBuilder.Editor.TestRunner.CommandLine", LevelBuilderRunnerTests::Flags)
+
+bool FLevelBuilderRunnerArgsTest::RunTest(const FString& Parameters)
+{
+	FString Error;
+	TestTrue(TEXT("plain path ok"), IsSafeArg(TEXT("C:/Out/levelbuilder"), Error));
+	TestFalse(TEXT("quote refused"), IsSafeArg(TEXT("a\"b"), Error));
+	TestFalse(TEXT("newline refused"), IsSafeArg(TEXT("a\nb"), Error));
+	TestFalse(TEXT("trailing backslash refused"), IsSafeArg(TEXT("C:\\Out\\"), Error));
+	TestFalse(TEXT("empty refused"), IsSafeArg(TEXT(""), Error));
+	TestEqual(TEXT("quote"), Quote(TEXT("C:/a b")), FString(TEXT("\"C:/a b\"")));
+	TestFalse(TEXT("empty out dir refused"), IsSafeOutDir(TEXT(""), Error));
+	TestFalse(TEXT("drive root refused"), IsSafeOutDir(TEXT("C:/"), Error));
+	TestTrue(TEXT("normal out dir"), IsSafeOutDir(FPaths::ProjectSavedDir() / TEXT("LevelBuilderTestOut"), Error));
+	TestEqual(TEXT("opening id"), OpeningIdOf(TEXT("LS_DtSpace_Bench_Open_D1")), FString(TEXT("D1")));
+	TestEqual(TEXT("room sequence has no opening id"), OpeningIdOf(TEXT("LS_DtSpace_Bench_R01")), FString());
+	TestEqual(TEXT("opening video"), VideoName(TEXT("LS_DtSpace_Bench_Open_D1")), FString(TEXT("open_D1")));
+	TestEqual(TEXT("turn video"), VideoName(TEXT("LS_DtSpace_Bench_R01")), FString(TEXT("R01_turn")));
+	TestEqual(TEXT("sequence name from object path"), SequenceName(TEXT("/Game/A/LS_X.LS_X")), FString(TEXT("LS_X")));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FLevelBuilderRunnerBadOptionsTest, "LevelBuilder.Editor.TestRunner.BadOptions", LevelBuilderRunnerTests::Flags)
+
+bool FLevelBuilderRunnerBadOptionsTest::RunTest(const FString& Parameters)
+{
+	// 잘못된 옵션은 게임을 띄우지 않고 실행 실패(1)로 끝나며, GameUserSettings 백업을 남기지 않는다
+	ULevelBuilderTestRunner* Runner = NewObject<ULevelBuilderTestRunner>();
+	FLevelBuilderTestOptions Options;
+	Options.OutDir = FPaths::ProjectSavedDir() / TEXT("LevelBuilderTestOut");
+	Options.Map = TEXT("/Engine/NotGame");
+	TestEqual(TEXT("bad map is a run failure"), Runner->RunBench(Options), ULevelBuilderTestRunner::ExitRunFailed);
+	TestTrue(TEXT("report written"), FPaths::FileExists(Runner->GetLastReportPath()));
+	TestFalse(TEXT("no backup left"), IFileManager::Get().DirectoryExists(*Runner->UserSettingsBackupDir()));
+	// 출력 폴더가 비면 보고서도 쓰지 않고 오류 로그만 남긴다(엉뚱한 곳에 쓰지 않음)
+	AddExpectedMessage(TEXT("is empty or a drive root; no report written"), ELogVerbosity::Error,
+		EAutomationExpectedMessageFlags::Contains, 1);
+	Options.OutDir = TEXT("");
+	Options.Map = TEXT("/Game/Spaces/X/Bench/L_X_Bench");
+	TestEqual(TEXT("empty out dir is a run failure"), Runner->RunRecord(Options), ULevelBuilderTestRunner::ExitRunFailed);
+	IFileManager::Get().DeleteDirectory(*(FPaths::ProjectSavedDir() / TEXT("LevelBuilderTestOut")), false, true);
+	return true;
+}
+
+#endif // WITH_DEV_AUTOMATION_TESTS

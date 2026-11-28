@@ -222,8 +222,23 @@ def _make_map(plan: dict) -> int:
     return len(starts)
 
 
+def copy_plan_for_editor(plan: dict) -> str:
+    """에디터 Tools 메뉴 실행기의 기본 계획 위치(Saved/LevelBuilder/<Asset>/bench_plan.json)에 사본"""
+    dest = os.path.join(
+        unreal.Paths.convert_relative_path_to_full(unreal.Paths.project_saved_dir()),
+        "LevelBuilder",
+        plan["asset"],
+        "bench_plan.json",
+    )
+    os.makedirs(os.path.dirname(dest), exist_ok=True)
+    with open(dest, "w", encoding="utf-8") as f:
+        json.dump(plan, f, ensure_ascii=False, indent=1)
+    return dest
+
+
 def build(result: dict) -> None:
     plan = load_plan()
+    result["editor_plan_copy"] = copy_plan_for_editor(plan)
     for room in plan["rooms"].values():
         _make_sequence(room["sequence"], plan, room)
     openings = {

@@ -1,0 +1,251 @@
+#include "LevelBuilderTestLogic.h"
+
+#include "IImageWrapper.h"
+#include "IImageWrapperModule.h"
+#include "Misc/FileHelper.h"
+#include "Misc/PackageName.h"
+#include "Misc/Paths.h"
+#include "Modules/ModuleManager.h"
+
+namespace LevelBuilderTestLogic
+{
+	TArray<FSegment> SegmentsFromMarkers(TArray<FMarker> Markers, double End)
+	{
+		Markers.StableSort([](const FMarker& A, const FMarker& B) { return A.Seconds < B.Seconds; });
+		TArray<FSegment> Out;
+		for (int32 i = 0; i < Markers.Num(); ++i)
+		{
+			const double Next = i + 1 < Markers.Num() ? Markers[i + 1].Seconds : End;
+			if (Next > Markers[i].Seconds)
+			{
+				Out.Add({Markers[i].Name, Markers[i].Seconds, Next});
+			}
+		}
+		return Out;
+	}
+
+	namespace
+	{
+		TArray<FString> SplitCsvLine(const FString& Line)
+		{
+			TArray<FString> Cells;
+			Line.ParseIntoArray(Cells, TEXT(","), false);
+			for (FString& C : Cells)
+			{
+				C.TrimStartAndEndInline();
+			}
+			return Cells;
+		}
+	}
+
+	bool AggregateCsv(const FString& CsvText, const TArray<FSegment>& Segments, const TArray<FString>& Skip,
+		TArray<FSegmentStats>& Out, FString& OutError)
+	{
+		TArray<FString> Lines;
+		CsvText.ParseIntoArrayLines(Lines, true);
+		if (Lines.Num() < 2)
+		{
+			OutError = TEXT("CSV has no frames");
+			return false;
+		}
+		TArray<FString> Header;
+		int32 First = 1;
+		int32 Last = Lines.Num();
+		if (Lines.Last().StartsWith(TEXT("[HasHeaderRowAtEnd]")))
+		{
+			Header = SplitCsvLine(Lines[Lines.Num() - 2]);
+			Last = Lines.Num() - 2;
+		}
+		else
+		{
+			Header = SplitCsvLine(Lines[0]);
+		}
+		const int32 FrameCol = Header.IndexOfByKey(TEXT("FrameTime"));
+		const int32 GpuCol = Header.IndexOfByKey(TEXT("GPUTime"));
+		if (FrameCol == INDEX_NONE)
+		{
+			OutError = TEXT("CSV has no FrameTime column");
+			return false;
+		}
+		struct FAcc
+		{
+			int32 N = 0;
+			double Frame = 0.0;
+			int32 GpuN = 0;
+			double Gpu = 0.0;
+		};
+		TArray<FAcc> Acc;
+		Acc.SetNum(Segments.Num());
+		double T = 0.0;
+		for (int32 i = First; i < Last; ++i)
+		{
+			const TArray<FString> Cells = SplitCsvLine(Lines[i]);
+			if (!Cells.IsValidIndex(FrameCol) || Cells[FrameCol].IsEmpty() || !Cells[FrameCol].IsNumeric())
+			{
+				continue;
+			}
+			const double FrameMs = FCString::Atod(*Cells[FrameCol]);
+			T += FrameMs / 1000.0;
+			for (int32 s = 0; s < Segments.Num(); ++s)
+			{
+				if (T >= Segments[s].Start && T < Segments[s].End)
+				{
+					Acc[s].N += 1;
+					Acc[s].Frame += FrameMs;
+					if (Cells.IsValidIndex(GpuCol) && Cells[GpuCol].IsNumeric())
+					{
+						Acc[s].GpuN += 1;
+						Acc[s].Gpu += FCString::Atod(*Cells[GpuCol]);
+					}
+					break;
+				}
+			}
+		}
+		for (int32 s = 0; s < Segments.Num(); ++s)
+		{
+			if (Skip.Contains(Segments[s].Name))
+			{
+				continue;
+			}
+			FSegmentStats Row;
+			Row.Name = Segments[s].Name;
+			Row.Frames = Acc[s].N;
+			if (Acc[s].N > 0)
+			{
+				Row.FrameMs = Acc[s].Frame / Acc[s].N;
+				Row.FpsMean = 1000.0 / Row.FrameMs;
+			}
+			if (Acc[s].GpuN > 0)
+			{
+				Row.GpuMs = Acc[s].Gpu / Acc[s].GpuN;
+			}
+			Out.Add(Row);
+		}
+		return true;
+	}
+
+	double MeanAbsDiff(const TArray<FColor>& A, const TArray<FColor>& B, int32 Width, int32 Height, const FVector4& Uv)
+	{
+		if (A.Num() != B.Num() || A.Num() != Width * Height || Width <= 0 || Height <= 0)
+		{
+			return -1.0;
+		}
+		const int32 X0 = FMath::Clamp(FMath::FloorToInt(Uv.X * Width), 0, Width - 1);
+		const int32 Y0 = FMath::Clamp(FMath::FloorToInt(Uv.Y * Height), 0, Height - 1);
+		const int32 X1 = FMath::Clamp(FMath::CeilToInt(Uv.Z * Width), X0 + 1, Width);
+		const int32 Y1 = FMath::Clamp(FMath::CeilToInt(Uv.W * Height), Y0 + 1, Height);
+		double Sum = 0.0;
+		int64 Count = 0;
+		for (int32 y = Y0; y < Y1; ++y)
+		{
+			for (int32 x = X0; x < X1; ++x)
+			{
+				const FColor& P = A[y * Width + x];
+				const FColor& Q = B[y * Width + x];
+				Sum += FMath::Abs(P.R - Q.R) + FMath::Abs(P.G - Q.G) + FMath::Abs(P.B - Q.B);
+				++Count;
+			}
+		}
+		return Count > 0 ? Sum / (3.0 * Count) : -1.0;
+	}
+
+	int32 CountColorDots(const TArray<FColor>& Pixels)
+	{
+		int32 N = 0;
+		for (const FColor& P : Pixels)
+		{
+			const int32 R = P.R, G = P.G, B = P.B;
+			const bool bPink = R > G + 60 && B > G + 40;
+			const bool bGreen = G > R + 60 && G > B + 60;
+			N += (bPink || bGreen) ? 1 : 0;
+		}
+		return N;
+	}
+
+	bool IsSafeArg(const FString& Value, FString& OutError)
+	{
+		if (Value.IsEmpty())
+		{
+			OutError = TEXT("empty command line value");
+			return false;
+		}
+		int32 Index = INDEX_NONE;
+		if (Value.FindChar(TEXT('"'), Index) || Value.FindChar(TEXT('\r'), Index) || Value.FindChar(TEXT('\n'), Index))
+		{
+			OutError = FString::Printf(TEXT("command line value has a quote or newline: %s"), *Value);
+			return false;
+		}
+		if (Value.EndsWith(TEXT("\\")))
+		{
+			OutError = FString::Printf(TEXT("command line value ends with a backslash: %s"), *Value);
+			return false;
+		}
+		return true;
+	}
+
+	FString Quote(const FString& Value)
+	{
+		return TEXT("\"") + Value + TEXT("\"");
+	}
+
+	bool IsSafeOutDir(const FString& Dir, FString& OutError)
+	{
+		FString Full = FPaths::ConvertRelativePathToFull(Dir);
+		FPaths::NormalizeDirectoryName(Full);
+		if (Dir.TrimStartAndEnd().IsEmpty() || Full.Len() <= 3 || FPaths::IsDrive(Full))
+		{
+			OutError = FString::Printf(TEXT("output folder '%s' is empty or a drive root"), *Dir);
+			return false;
+		}
+		return true;
+	}
+
+	FString SequenceName(const FString& Path)
+	{
+		FString Name = FPackageName::ObjectPathToObjectName(Path);
+		if (Name.IsEmpty() || Name == Path)
+		{
+			Name = FPaths::GetBaseFilename(Path);
+		}
+		return Name;
+	}
+
+	FString OpeningIdOf(const FString& SequenceName)
+	{
+		const int32 At = SequenceName.Find(TEXT("_Bench_Open_"));
+		return At == INDEX_NONE ? FString() : SequenceName.Mid(At + 12);
+	}
+
+	FString VideoName(const FString& SequenceName)
+	{
+		const FString Opening = OpeningIdOf(SequenceName);
+		if (!Opening.IsEmpty())
+		{
+			return TEXT("open_") + Opening;
+		}
+		const int32 At = SequenceName.Find(TEXT("_Bench_"));
+		return (At == INDEX_NONE ? SequenceName : SequenceName.Mid(At + 7)) + TEXT("_turn");
+	}
+
+	bool LoadPng(const FString& Path, TArray<FColor>& Out, int32& OutWidth, int32& OutHeight)
+	{
+		TArray<uint8> Bytes;
+		if (!FFileHelper::LoadFileToArray(Bytes, *Path))
+		{
+			return false;
+		}
+		IImageWrapperModule& Module = FModuleManager::LoadModuleChecked<IImageWrapperModule>(TEXT("ImageWrapper"));
+		TSharedPtr<IImageWrapper> Wrapper = Module.CreateImageWrapper(EImageFormat::PNG);
+		TArray<uint8> Raw;
+		if (!Wrapper.IsValid() || !Wrapper->SetCompressed(Bytes.GetData(), Bytes.Num())
+			|| !Wrapper->GetRaw(ERGBFormat::BGRA, 8, Raw))
+		{
+			return false;
+		}
+		OutWidth = Wrapper->GetWidth();
+		OutHeight = Wrapper->GetHeight();
+		Out.SetNumUninitialized(OutWidth * OutHeight);
+		FMemory::Memcpy(Out.GetData(), Raw.GetData(), Raw.Num());
+		return true;
+	}
+}
