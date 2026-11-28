@@ -1,6 +1,6 @@
 """벤치 설정(순수): pipeline/bench_defaults.yaml 공용 기본값 + scene.yaml bench: 덮어쓰기 → 검증된 BenchConfig.
 
-- 판(Variant): spNN(내부 해상도 NN %), 또는 이름 있는 진단 판(current·rt_off·vsm_off·shadows_off·smrt_low·lumen_off)
+- 판(Variant): spNN(내부 해상도 NN %), 이름 있는 판(품질 설정·진단), 또는 '+' 로 이은 조합(sp60+aa2)
 - ini 는 시작 때만 먹는 설정(-ini:Engine 덮어쓰기), cvars 는 시작 뒤 콘솔 명령
 - 방·카메라 이름은 [A-Za-z0-9_]+ 만(출력 파일 이름 끝 대조에 씀), 카메라 좌표는 도면 좌표(m)
 - body(CCTV 하우징·카메라별 near clip)는 그 액터를 만들 때 열 예정이라 지금은 오류
@@ -36,6 +36,18 @@ NAMED_VARIANTS: dict[str, tuple[dict, dict]] = {
         },
     ),
     "lumen_off": ({}, {"r.DynamicGlobalIlluminationMethod": "0"}),  # 진단 전용
+    # 품질 설정 후보(Epic → 한 단계 낮춤). 확장성 그룹(sg.*)은 그 그룹의 개별 cvar 를 한꺼번에 덮어씀
+    "smrt4": (
+        {},
+        {"r.Shadow.Virtual.SMRT.RayCountLocal": "4"},
+    ),  # 조명 그림자 광선 8 → 4(High 값)
+    "shadow2": ({}, {"sg.ShadowQuality": "2"}),  # 그림자 그룹 High
+    "aa2": ({}, {"sg.AntiAliasingQuality": "2"}),  # TSR 기록 해상도 200 → 100 %
+    "refl2": ({}, {"sg.ReflectionQuality": "2"}),  # Lumen 반사 High
+    "megalights": (
+        {"r.MegaLights.EnableForProject": "True"},
+        {},
+    ),  # 많은 그림자 광원을 고정 비용으로
 }
 _TOP_KEYS = {
     "resolutions",
@@ -76,9 +88,39 @@ class Variant:
     ini: dict = field(default_factory=dict)
     cvars: dict = field(default_factory=dict)
 
+    @property
+    def is_pure_sp(self) -> bool:
+        """배율 곡선에 쓰는 순수 spNN 판인지"""
+        return bool(SP_RE.match(self.name))
+
     @staticmethod
     def parse(name: str) -> Variant:
-        """'sp70' → 내부 해상도 70 %, 'rt_off' 등 → 이름 있는 판. 모르면 ConfigError"""
+        """'sp70'·'rt_off'·'sp60+aa2'(조합) → 판. 모르는 판·빈 토큰·중복·같은 설정 충돌은 ConfigError"""
+        if "+" not in name:
+            return Variant._parse_one(name)
+        tokens = name.split("+")
+        if any(not t for t in tokens):
+            raise ConfigError(f"판 읽기 실패: {name!r} 에 빈 조합 토큰")
+        if len(set(tokens)) != len(tokens):
+            raise ConfigError(f"판 읽기 실패: {name!r} 에 같은 판 중복")
+        parts = [Variant._parse_one(t) for t in tokens]
+        sps = [p.screen_percentage for p in parts if p.screen_percentage is not None]
+        if len(sps) > 1:
+            raise ConfigError(f"판 읽기 실패: {name!r} 에 내부 해상도 판 여러 개")
+        ini: dict = {}
+        cvars: dict = {}
+        for p in parts:
+            for target, src, what in ((ini, p.ini, "ini"), (cvars, p.cvars, "cvar")):
+                for k, v in src.items():
+                    if k in target and target[k] != v:
+                        raise ConfigError(
+                            f"판 읽기 실패: {name!r} 에서 {what} {k} 가 {target[k]} 와 {v} 로 충돌"
+                        )
+                    target[k] = v
+        return Variant(name, sps[0] if sps else None, ini, cvars)
+
+    @staticmethod
+    def _parse_one(name: str) -> Variant:
         m = SP_RE.match(name)
         if m:
             sp = int(m.group(1))

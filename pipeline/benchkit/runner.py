@@ -230,7 +230,10 @@ class BenchRunner:
         """해상도 × 판 전부 실행(끝난 판은 건너뜀) → bench_runs.json 내용"""
         data = self.load_previous(resume)
         keys = run_keys([v.name for v in variants])
-        order = [f"{res_name(res)}_{k}" for res in resolutions for k in keys]
+        new = [f"{res_name(res)}_{k}" for res in resolutions for k in keys]
+        # 재개로 판을 더할 때 지난 판이 보고서에서 빠지지 않게 지난 순서 뒤에 새 판만 붙임
+        prev = data.get("order", []) if resume else []
+        order = prev + [r for r in new if r not in prev]
         todo = [
             (res, v, k)
             for res in resolutions

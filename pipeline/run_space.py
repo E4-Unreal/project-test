@@ -433,7 +433,12 @@ def bench_report(args: argparse.Namespace, space_dir: Path, build_dir: Path) -> 
         not args.force
         and prev.get("key") == key
         and all(
-            Path(p).is_file() for p in [prev.get("graph", ""), *prev.get("sheets", [])]
+            Path(p).is_file()
+            for p in [
+                prev.get("graph", ""),
+                prev.get("tradeoff", ""),
+                *prev.get("sheets", []),
+            ]
         )
     ):
         log.info("bench 보고서 건너뜀: 결과 같음(--force 로 다시)")

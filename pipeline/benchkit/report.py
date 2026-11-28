@@ -25,6 +25,11 @@ log = logging.getLogger("benchkit")
 
 BASE_PASSES = ("BasePass", "NaniteBasePass")
 TSR_PASS = "TemporalSuperResolution"
+LIGHT_PASSES = (
+    "Lights",
+    "MegaLights",
+)  # MegaLights 를 켜면 조명 비용이 그 패스로 옮겨 감
+OTHER_PASSES = ("ShadowDepths", "LumenReflections")
 MONO_SLACK_MS = (
     0.05  # 단조 검사 최소 허용(ms): 노이즈 바닥이 0 이어도 이만큼은 흔들림으로 봄
 )
@@ -123,15 +128,15 @@ class BenchReport:
                             **m,
                         }
                     passes = {}
-                    for name in (*BASE_PASSES, TSR_PASS):
+                    for name in (*BASE_PASSES, TSR_PASS, *LIGHT_PASSES, *OTHER_PASSES):
                         passes[name] = _mean(
                             [s.get("passes", {}).get(name) for s in static]
                         )
+                    variant = Variant.parse(run["variant"])
                     rows[run["key"]] = {
                         "variant": run["variant"],
-                        "screen_percentage": Variant.parse(
-                            run["variant"]
-                        ).screen_percentage,
+                        "screen_percentage": variant.screen_percentage,
+                        "pure_sp": variant.is_pure_sp,
                         "fps": _mean([s.get("fps_mean") for s in static]),
                         "sequence_fps": _mean(
                             [seg.get("fps_mean") for seg in seq.values()]
@@ -143,6 +148,14 @@ class BenchReport:
                         if any(passes[n] is not None for n in BASE_PASSES)
                         else None,
                         "tsr_ms": passes[TSR_PASS],
+                        "lights_ms": round(
+                            sum(passes[n] or 0.0 for n in LIGHT_PASSES), 2
+                        )
+                        if any(passes[n] is not None for n in LIGHT_PASSES)
+                        else None,
+                        "megalights_ms": passes["MegaLights"],
+                        "shadowdepths_ms": passes["ShadowDepths"],
+                        "lumen_reflections_ms": passes["LumenReflections"],
                         "settle": {
                             name: [
                                 b.get("fps") for b in seq.get(name, {}).get("bins", [])
@@ -166,11 +179,11 @@ class BenchReport:
         return max(vals) if vals else None
 
     def _curve(self, rows: dict) -> list[tuple[str, dict]]:
-        """배율 판의 첫 실행만, 배율 큰 순"""
+        """순수 spNN 판의 첫 실행만, 배율 큰 순(조합 판은 곡선에 넣지 않음)"""
         seen, out = set(), []
         for k, r in rows.items():
             sp = r["screen_percentage"]
-            if sp is None or sp in seen:
+            if not r.get("pure_sp") or sp in seen:
                 continue
             seen.add(sp)
             out.append((k, r))
@@ -245,6 +258,29 @@ class BenchReport:
                             )
         return warns
 
+    def pareto(self) -> dict:
+        """방 → 해상도 → 앞선 판 키(더 빠르면서 화질도 나은 판이 없는 판, FPS 큰 순). 반복 실행은 뺌"""
+        out: dict = {}
+        for room, by_res in self.results["table"].items():
+            for res, rows in by_res.items():
+                pts = [
+                    (k, r["fps"], r["loss_pct"])
+                    for k, r in rows.items()
+                    if "#" not in k
+                    and r["fps"] is not None
+                    and r["loss_pct"] is not None
+                ]
+                front = [
+                    k
+                    for k, f, q in pts
+                    if not any(
+                        f2 >= f and q2 <= q and (f2 > f or q2 < q) for _, f2, q2 in pts
+                    )
+                ]
+                front.sort(key=lambda k: -rows[k]["fps"])
+                out.setdefault(room, {})[res] = front
+        return out
+
     def build(self, tolerance: float) -> dict:
         """표·노이즈·가성비·경고 계산(그림 없이)"""
         self.results = {
@@ -255,23 +291,13 @@ class BenchReport:
         self.results["table"] = self.table()
         self.results["sweet_spot"] = self.sweet_spot(tolerance)
         self.results["warnings"] = self.monotonic_warnings()
+        self.results["pareto"] = self.pareto()
         return self.results
 
     # --- 그림 -------------------------------------------------------------------------
     def graph(self, path: Path) -> Path:
         """방(열) × 해상도(행): 내부 해상도별 FPS(왼쪽 축)·화질 저하율(오른쪽 축), 판정 한계선·가성비 점"""
-        import matplotlib
-
-        matplotlib.use("Agg")
-        import matplotlib.pyplot as plt
-        from matplotlib import font_manager
-
-        names = {f.name for f in font_manager.fontManager.ttflist}
-        for fam in ("Malgun Gothic", "NanumGothic", "AppleGothic"):
-            if fam in names:
-                plt.rcParams["font.family"] = fam
-                break
-        plt.rcParams["axes.unicode_minus"] = False
+        plt = _pyplot()
         table, spots = self.results["table"], self.results["sweet_spot"]
         nr, nc = len(self.res_list), len(self.rooms)
         fig, axes = plt.subplots(nr, nc, figsize=(6.2 * nc, 4.2 * nr), squeeze=False)
@@ -325,6 +351,63 @@ class BenchReport:
         plt.close(fig)
         return path
 
+    def tradeoff(self, path: Path) -> Path:
+        """방(열) × 해상도(행): 판마다 FPS(가로)·화질 저하율(세로) 점, 앞선 판(파레토)을 선으로 잇고 이름 표시"""
+        plt = _pyplot()
+        table, front = self.results["table"], self.results["pareto"]
+        nr, nc = len(self.res_list), len(self.rooms)
+        fig, axes = plt.subplots(nr, nc, figsize=(7.0 * nc, 5.0 * nr), squeeze=False)
+        for i, res in enumerate(self.res_list):
+            for j, room in enumerate(self.rooms):
+                ax = axes[i][j]
+                rows = table[room][res]
+                best = front[room][res]
+                for k, r in rows.items():
+                    if "#" in k or r["fps"] is None or r["loss_pct"] is None:
+                        continue
+                    on = k in best
+                    color = "#1f6feb" if r["pure_sp"] else "#d1242f"
+                    ax.plot(
+                        r["fps"],
+                        r["loss_pct"],
+                        "o",
+                        color=color,
+                        ms=7 if on else 4,
+                        alpha=1.0 if on else 0.45,
+                    )
+                    if on or r["pure_sp"]:
+                        ax.annotate(
+                            k,
+                            (r["fps"], r["loss_pct"]),
+                            fontsize=7,
+                            xytext=(4, 3),
+                            textcoords="offset points",
+                        )
+                pts = sorted((rows[k]["fps"], rows[k]["loss_pct"]) for k in best)
+                if pts:
+                    ax.plot(
+                        [p[0] for p in pts],
+                        [p[1] for p in pts],
+                        "-",
+                        color="#2da44e",
+                        lw=1,
+                    )
+                noise = self.noise_floor(rows)
+                if noise is not None:
+                    ax.axhline(noise, color="#888888", lw=0.8, ls=":")
+                ax.set_xlabel("FPS (프레임/s, 고정 카메라 평균)")
+                ax.set_ylabel("화질 저하율 (1-SSIM, %)")
+                ax.set_title(
+                    f"{room} · {res}  (파랑: 내부 해상도만, 빨강: 설정 포함, 초록 선: 앞선 판)"
+                )
+                ax.grid(alpha=0.3)
+        fig.suptitle(f"판별 FPS 대 화질 저하 — {QUALITY_BASIS}, 점선은 노이즈 바닥")
+        fig.tight_layout()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fig.savefig(path, dpi=110)
+        plt.close(fig)
+        return path
+
     def compare_sheets(self, folder: Path) -> list[Path]:
         """방·해상도·카메라마다: 판별 전체 사진(축소)과 차이가 가장 큰 곳 1:1 확대, 아래에 FPS·저하율"""
         from PIL import Image, ImageDraw, ImageFont
@@ -358,7 +441,19 @@ class BenchReport:
                     w, h = imgs[0].size
                     th = round(h * TILE_W / w)
                     cw, ch = min(TILE_W, w), min(th, h)
-                    box = self._crop_box([np.asarray(im) for im in imgs], cw, ch)
+                    # 확대 위치: 기준과 저하율이 가장 큰 판의 차이가 큰 곳(조합 판이 뒤에 붙어도 기준이 안 바뀜)
+                    losses = [
+                        rows.get(k, {})
+                        .get("cameras", {})
+                        .get(label, {})
+                        .get("loss_pct")
+                        or 0.0
+                        for k, _ in items
+                    ]
+                    worst = max(range(len(items)), key=lambda n: losses[n])
+                    box = self._crop_box(
+                        np.asarray(imgs[0]), np.asarray(imgs[worst]), cw, ch
+                    )
                     cols = min(5, len(items))
                     nrow = -(-len(items) // cols)
                     cell_h = th + ch + 28
@@ -394,15 +489,15 @@ class BenchReport:
 
     @staticmethod
     def _crop_box(
-        arrays: list[np.ndarray], cw: int, ch: int
+        ref: np.ndarray, worst: np.ndarray, cw: int, ch: int
     ) -> tuple[int, int, int, int]:
-        """첫 장(기준)과 마지막 장(가장 낮은 판)의 차이가 가장 큰 cw×ch 창(1:1 확대 위치)"""
-        a, b = arrays[0].astype(np.float32), arrays[-1].astype(np.float32)
+        """기준과 가장 나쁜 판의 차이가 가장 큰 cw×ch 창(1:1 확대 위치). 같은 사진이면 가운데"""
+        a, b = ref.astype(np.float32), worst.astype(np.float32)
         h, w = a.shape[:2]
-        if a.shape != b.shape or len(arrays) < 2:
+        d = np.abs(a - b).mean(axis=2) if a.shape == b.shape else None
+        if d is None or not d.any():
             x0, y0 = (w - cw) // 2, (h - ch) // 2
             return (x0, y0, x0 + cw, y0 + ch)
-        d = np.abs(a - b).mean(axis=2)
         s = np.pad(d, ((1, 0), (1, 0))).cumsum(0).cumsum(1)
         step = 16
         best, pos = -1.0, (0, 0)
@@ -419,13 +514,33 @@ class BenchReport:
         q_path = folder / "bench_quality.json"
         write_json_atomic(q_path, self.results)
         graph = self.graph(folder / "bench_quality.png")
+        tradeoff = self.tradeoff(folder / "bench_tradeoff.png")
         sheets = self.compare_sheets(folder)
         for w in self.results["warnings"]:
             log.warning("배율 적용 확인: %s", w)
         return {
             "quality": str(q_path),
             "graph": str(graph),
+            "tradeoff": str(tradeoff),
+            "pareto": self.results["pareto"],
             "sheets": [str(p) for p in sheets],
             "sweet_spot": self.results["sweet_spot"],
             "warnings": self.results["warnings"],
         }
+
+
+def _pyplot():
+    """matplotlib(Agg, 한글 글꼴) pyplot"""
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    from matplotlib import font_manager
+
+    names = {f.name for f in font_manager.fontManager.ttflist}
+    for fam in ("Malgun Gothic", "NanumGothic", "AppleGothic"):
+        if fam in names:
+            plt.rcParams["font.family"] = fam
+            break
+    plt.rcParams["axes.unicode_minus"] = False
+    return plt

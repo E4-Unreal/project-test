@@ -96,7 +96,9 @@ def apt_command(
     exe: Path, project: Path, controller: str, res: tuple[int, int], variant: Variant
 ) -> list[str]:
     """플러그인 테스트 컨트롤러로 게임 모드 실행(창 없이, 끝나면 컨트롤러가 스스로 종료)"""
-    cmds = [*BASE_CMDS, *(f"{k} {v}" for k, v in variant.cvars.items())]
+    # 확장성 그룹(sg.*)이 그룹의 개별 cvar 를 덮어쓰므로 먼저 넣음
+    ordered = sorted(variant.cvars.items(), key=lambda kv: not kv[0].startswith("sg."))
+    cmds = [*BASE_CMDS, *(f"{k} {v}" for k, v in ordered)]
     bad = [c for c in cmds if "," in c]
     if bad:
         raise ValueError(
