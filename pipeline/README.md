@@ -81,6 +81,21 @@ uvx --with pyyaml==6.0.3 --with psutil pytest -q pipeline/tests   # 공간마다
   기본 mobility(Stationary)인 RectLight 9개가 반경 900 cm 로 서로 겹쳐 Stationary 겹침 한도(4개)를 넘은 탓으로 본다(확인 못 함).
   굽는 조명이 필요하면 Lumen 을 끄는 프로젝트 단위 결정이 먼저다.
 
+## 카메라 여유 공간(벽 투과 방지)
+
+- 카메라는 렌즈 앞 near clip(엔진 기본 10 cm)보다 가까운 면을 그리지 않는다. 눈이 벽·기둥에 그보다 가까우면 돌릴 때 너머가
+  보이고, 칸막이(8 cm)는 통째로 뚫려 보인다.
+- 규칙(`spacekit/camera.py`): 눈 둘레 반경 `하우징 반지름 + near clip + 여유(0.02)` 안에 벽·기둥·천장·바닥이 없어야 한다.
+  이 반경이 비면 어느 방향으로 돌려도 투과가 없다.
+  - 모델을 만들 때 모든 실내 촬영 시점을 검사하고, 어기면 오류로 멈춘다.
+  - 자동 시점은 모서리 눈이 기둥 등에 막히면 방 안쪽으로 옮긴다.
+  - `check` 단계는 실제 충돌 형상으로 6 방향 트레이스를 쏴 한 번 더 확인한다.
+- 촬영 시점(사람 눈높이, 전역 near clip): 반경 0.12 m.
+- 나중의 CCTV: 카메라별 near clip(SceneCapture·CineCamera 의 커스텀 near clip, 예 2 cm)을 쓰면 벽에 붙일 수 있다.
+  - 참고 스펙 ipTIME C500-Outdoor(도면 추정): 돔 반지름 44 mm → 반경 8.4 cm, 벽면에서 회전축 약 87 mm 라 들어맞는다.
+  - 회전형(팬 350°·틸트 90°)은 회전축 기준으로 본다.
+  - near clip 을 전역으로 줄이는 방법은 깊이 정밀도가 떨어져 쓰지 않는다.
+
 ## 토글 그룹
 
 - 그룹: `ceiling`(천장), `ceiling_devices`(천장 부착 장치: LED·RectLight, 나중의 에어컨·센서). 종류 → 그룹은

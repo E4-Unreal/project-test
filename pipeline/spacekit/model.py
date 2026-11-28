@@ -6,6 +6,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from . import parts as P
+from .camera import check_captures, nudge_inward
 from .coords import rotate, to_ue, ue_yaw
 from .floorplan import (
     Opening,
@@ -59,6 +60,10 @@ class Model:
     config: SpaceConfig
     room_folders: dict[str, str]
     captures: tuple[Capture, ...]
+    # 기둥 id → (x0, y0, x1, y1, 윗면 z) 원본 m(카메라 여유 검사용)
+    columns: dict[str, tuple[float, float, float, float, float]] = field(
+        default_factory=dict
+    )
 
 
 def _add_part(parts: dict[str, P.Part], part: P.Part) -> None:
@@ -118,13 +123,18 @@ def room_folders(rooms: dict[str, Room], config: SpaceConfig) -> dict[str, str]:
 
 
 def auto_captures(
-    rooms: dict[str, Room], walls: dict[str, Wall], openings: dict[str, Opening]
+    rooms: dict[str, Room],
+    walls: dict[str, Wall],
+    openings: dict[str, Opening],
+    columns: dict | None = None,
 ) -> tuple[Capture, ...]:
-    """방마다 모서리 시점 + 위 시점(천장 숨김, 장치는 보임) + (문이 있으면) 첫 문의 열림 미리보기"""
+    """방마다 모서리 시점 + 위 시점(천장 숨김, 장치는 보임) + (문이 있으면) 첫 문의 열림 미리보기.
+    모서리 눈이 기둥 등에 너무 가까우면 바라보는 쪽(방 안쪽)으로 옮김(spacekit/camera.py 여유 반경)"""
     out = []
     for rid, r in rooms.items():
         eye = (r.x1 - AUTO_EYE_INSET, r.y0 + AUTO_EYE_INSET, AUTO_EYE_Z)
         at = (r.x0 + AUTO_EYE_INSET, r.y1 - AUTO_EYE_INSET, AUTO_AT_Z)
+        eye = nudge_inward(rooms, columns or {}, eye, at)
         out.append(Capture(name=f"{rid}_interior", eye=eye, at=at))
     out.append(Capture(name="top", kind="top", ev100=11.5, hide=(CEILING,)))
     doors = [o for o in openings.values() if o.kind == "door"]
@@ -221,10 +231,13 @@ def build_model(space_dir: Path) -> Model:
             "Structure/Walls",
         )
 
+    columns = {}
     for c in level["columns"]:
         sx, sy = (float(v) for v in c["size"])
         name = names("Column", c["id"])
         h = float(level["height"])
+        x0, y0 = float(c["at"][0]), float(c["at"][1])
+        columns[c["id"]] = (x0, y0, x0 + sx, y0 + sy, h)
         _add_part(parts, P.Part(name, "column", P.column_boxes(sx, sy, h), "complex"))
         at = (c["at"][0] + sx / 2, c["at"][1] + sy / 2, 0.0)
         put(f"Column_{c['id']}", c["id"], "column", name, at, 0.0, "Structure/Columns")
@@ -367,6 +380,10 @@ def build_model(space_dir: Path) -> Model:
     captures = (
         config.captures
         if config.captures is not None
-        else auto_captures(rooms, walls, openings)
+        else auto_captures(rooms, walls, openings, columns)
     )
-    return Model(parts, placements, walls, openings, rooms, config, folders, captures)
+    model = Model(
+        parts, placements, walls, openings, rooms, config, folders, captures, columns
+    )
+    check_captures(model)  # 카메라 눈 둘레에 벽·기둥이 있으면 돌릴 때 너머가 보임
+    return model

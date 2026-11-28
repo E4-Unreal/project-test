@@ -488,3 +488,47 @@ def test_dt_space_top_views(case):
             "top_bare": ("ceiling", "ceiling_devices"),
             "top_closed": (),
         }
+
+
+# --- 카메라 여유 공간(벽 투과 방지) ---------------------------------------------------------
+from spacekit import camera
+
+
+def test_capture_too_close_to_column_rejected(tmp_path):
+    # 예전 R02_interior 눈(기둥 C4 서쪽 면에서 3 cm)은 near clip 10 cm 보다 가까워 돌리면 기둥 너머가 보였음
+    def old_eye(scene):
+        scene["captures"][0]["eye"] = [9.2, 0.4, 1.7]
+
+    with pytest.raises(ValueError, match="기둥 C4까지 0.030 m < 0.120 m"):
+        build_model(_copy_space(tmp_path, scene_edit=old_eye))
+
+
+@pytest.mark.parametrize(
+    ("eye", "what"),
+    [
+        ([0.15, 3.0, 1.7], "서쪽 벽"),  # R02 서쪽 안면 x 0.1 에서 5 cm
+        ([5.0, 3.0, 2.75], "천장"),  # 천장고 2.8 에서 5 cm
+        ([5.0, 3.0, 0.05], "바닥"),
+        ([5.0, 7.015, 1.7], "어느 방 안에도 없음"),  # 칸막이 W5 속
+    ],
+)
+def test_capture_clearance_cases(tmp_path, eye, what):
+    def put(scene):
+        scene["captures"][0]["eye"] = eye
+
+    with pytest.raises(ValueError, match=what):
+        build_model(_copy_space(tmp_path, scene_edit=put))
+
+
+def test_cctv_body_fits_wall_mount():
+    # 참고 CCTV(C500): 돔 반지름 + 카메라별 near clip + 여유 < 벽면~회전축 거리면 벽에 붙여도 투과 없음
+    assert camera.CCTV_C500.radius == pytest.approx(0.084)
+    assert camera.CCTV_C500.radius < camera.CCTV_C500_MOUNT
+    assert camera.VIEW_CAMERA.radius == pytest.approx(0.12)
+
+
+def test_dt_space_captures_have_clearance():
+    model = build_model(DT)
+    for c in model.captures:
+        if c.kind == "view":
+            assert camera.check_clearance(model, c.name, c.eye) == [], c.name

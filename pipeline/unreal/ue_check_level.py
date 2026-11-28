@@ -287,6 +287,36 @@ def check_traces(expect: dict, failures: list) -> dict:
     return out
 
 
+def check_camera_clearance(model, failures: list) -> dict:
+    """촬영 시점 눈에서 6 방향(±x ±y ±z)으로 여유 반경만큼 트레이스해 맞는 게 없어야 함
+    (spacekit/camera.py 순수 검사와 독립: 실제 충돌 형상 기준)"""
+    from spacekit.camera import VIEW_CAMERA
+
+    world = unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem).get_editor_world()
+    r = VIEW_CAMERA.radius * 100.0
+    out = {}
+    for c in model.captures:
+        if c.kind != "view":
+            continue
+        eye = unreal.Vector(*uc.to_ue(*c.eye))
+        hits = {}
+        for name, (dx, dy, dz) in (
+            ("+x", (r, 0, 0)),
+            ("-x", (-r, 0, 0)),
+            ("+y", (0, r, 0)),
+            ("-y", (0, -r, 0)),
+            ("+z", (0, 0, r)),
+            ("-z", (0, 0, -r)),
+        ):
+            got = _trace(world, eye, unreal.Vector(eye.x + dx, eye.y + dy, eye.z + dz))
+            if got != "clear":
+                hits[name] = got
+        out[c.name] = hits or "clear"
+        if hits:
+            failures.append(f"카메라 {c.name} 여유 {r:.0f} cm 안에 {hits}")
+    return out
+
+
 DOOR_MIN_SPREAD_CM = 50.0  # 연 문짝이 경첩에서 기대 방위로 뻗어야 하는 최소 거리
 DOOR_MAX_BACK_CM = 3.0
 SASH_MIN_PUSH_CM = 5.0  # 연 위걸이 창짝이 바깥쪽으로 더 나가야 하는 최소 거리
@@ -365,6 +395,7 @@ def check_li_level(model, paths, expect: dict, result: dict, failures: list) -> 
     result["master_material"] = check_master_material(failures)
     result["independent"] = check_independent(expect, actors, failures)
     result["traces"] = check_traces(expect, failures)
+    result["camera_clearance"] = check_camera_clearance(model, failures)
 
 
 class CheckRunner:
