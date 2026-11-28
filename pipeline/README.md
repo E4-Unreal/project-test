@@ -31,7 +31,7 @@ uv run --script pipeline/run_space.py <id> setup          # 처음 한 번: 블�
 uv run --script pipeline/run_space.py <id> all            # parts → level → check → capture
 uv run --script pipeline/run_space.py <id> ghost [--ghost-variants current,fxaa]   # 카메라 이동 잔상 진단(all 에 없음)
 uv run --script pipeline/run_space.py <id> perf [--perf-variants current,sp67]     # 게임 모드 FPS·GPU 패스 측정(all 에 없음)
-uv run --script pipeline/run_space.py <id> bench [--bench-res 1920x1080,1280x720] # 게임 창 회전 재생: 구간별 FPS·창 사진(all 에 없음)
+uv run --script pipeline/run_space.py <id> bench [--bench-res 1920x1080,1280x720] # 방별 성능·화질(엔진 AutomatedPerfTesting, 창 없이, all 에 없음)
 uv run --script pipeline/run_space.py <id> {parts|level|check|capture} \
   [--blender EXE] [--editor EXE] [--project .uproject] [--scalability 0,1,2,3,4] [--rebuild-shared] [--timeout s]
 uvx --with pyyaml==6.0.3 --with psutil pytest -q pipeline/tests   # 공간마다 expect.yaml 로 매개변수화
@@ -117,10 +117,24 @@ uvx --with pyyaml==6.0.3 --with psutil pytest -q pipeline/tests   # 공간마다
   준다. 명령줄 `-csvCaptureFrames` 는 UE 5.7 에서 RHI 초기화 전 레이 트레이싱 확인 어서션으로 바로 죽어 맵 로드 뒤 콘솔로
   시작한다. 2026-11-28 측정(780M): 현재 31.4 FPS, 가장 큰 패스 Lights 18 ms(RectLight 9개 셰이딩·그림자),
   레이 트레이싱 전체 끔은 차이 없음.
-- `bench` 비교: 메인 맵 사본(`Bench/L_<Asset>_Bench`, 저장소에 안 넣음)에 자동 재생 카메라 시퀀스(예열 20 s → 정면 정지
-  → 좌우 90° 회전 → 멈춤 → 올려다보기 → 올려다본 채 회전 → 멈춤)를 두고 실제 게임 창에서 재생한다. 구간별 FPS(평균·최저)와
-  구간 가운데·끝의 창 화면 사진(OS 화면 캡처)을 남긴다. 무비 캡처(AutomatedLevelSequenceCapture)는 고정 시간 간격에 GPU 가
-  2 배 넘게 들고 사진에 색 점이 찍혀 쓰지 않는다. 시퀀스 카메라라 기본 폰(구)이 화면에 보인다(측정 전용).
+- `bench` 비교(방별, 창 없이): 엔진 AutomatedPerfTesting 플러그인(실험 단계, `Test.uproject` 에서 켬)의 테스트
+  컨트롤러로 돈다.
+  - 준비(에디터 Python `ue_bench_sequence.py`): 방마다 카메라 시퀀스(예열 10 s → 정면 정지 → 좌우 90° 회전 → 멈춤 6 s
+    → 올려다보기 → 올려다본 채 회전 → 멈춤 6 s)와, 메인 맵 사본 `Bench/L_<Asset>_Bench`(PlayerStart 를 슬래브 아래로
+    옮겨 기본 폰(구)이 안 보임, 방마다 고정 테스트 카메라 `<방>_front`·`<방>_lookup`). 저장소에 넣지 않고 매번 만든다.
+  - 설정: `DefaultEngine.ini` 의 자동 생성 블록(`; >>> run_space bench`)에 방별 맵·시퀀스 짝과 고정 카메라 설정을 쓴다.
+  - 실행: 해상도 × 판마다 `-game -RenderOffscreen -gauntlet=AutomatedSequencePerfTest`(회전 구간 FPS, 회전·멈춤은
+    0.5 s 묶음별 FPS·GPU 패스)와 `-gauntlet=AutomatedPlacedStaticCameraPerfTest`(카메라별 FPS·엔진 스크린샷)를 띄운다.
+    시퀀스 재생·CSV 기록·스크린샷·종료는 플러그인이 하고 Python 은 결과만 모은다(`results/bench_runs.json`,
+    사진 `bench/<방>/<해상도>_<판>/`).
+  - Gauntlet(`RunUAT RunUnreal -build=editor`)으로도 돌지만, 패키징 빌드(Client 역할)를 전제로 결과를 거둬 에디터
+    빌드에서는 CSV 가 임시 폴더와 함께 지워진다. 그래서 컨트롤러를 직접 띄운다. 서버에서도 같은 명령으로 돌릴 수 있지만
+    렌더링은 GPU 가 필요하다(`-nullrhi` 는 그리지 않아 측정 불가).
+  - 플러그인 기본 설정 `APT.DynamicRes.LockedScreenPercentage=60` 은 `-AutomatedPerfTest.LockDynamicRes` 를 줄 때만
+    걸린다(안 줌).
+  - 이전 방식에서 버린 것: 무비 캡처(고정 시간 간격에 GPU 2 배, 사진에 색 점), OS 화면 캡처(창 필요).
+- 멈춘 직후 FPS 저하(2026-11-28 확인): 멈춘 뒤 6 s 동안 0.5 s 묶음 FPS 가 평평하다(회복 없음). 커지는 것은 Lights 패스이고
+  회전하는 동안 늘어 멈춘 방향에서 그대로다. 다시 계산하는 비용이 아니라 멈춘 시선 방향의 조명 영향 범위 차이다.
 - 기본 내부 해상도: 1080p 창은 엔진 기본(디스플레이 해상도 기준)으로 약 75 % 로 그리고 720p 는 100 % 로 그린다
   (기본 패스 GPU 시간으로 추정). 그래서 1080p 에서 `r.ScreenPercentage 75` 는 바뀌는 게 없다.
 - `ghost` 진단: 수평 이동과 올려다본 채 좌우 회전을 찍어 멈춘 직후·수렴 뒤 차이, 올려다본 천장 휘도, 얼룩 지표를 낸다.
