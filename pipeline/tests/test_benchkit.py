@@ -820,22 +820,26 @@ def test_report_writes_graph_and_sheets(tmp_path):
 
 # --- 판 조합·품질 설정 판 -----------------------------------------------------------------
 def test_variant_combo_merges_settings():
-    v = Variant.parse("sp60+aa2+megalights")
+    v = Variant.parse("sp60+tsr100+megalights")
     assert (
-        v.name == "sp60+aa2+megalights"
+        v.name == "sp60+tsr100+megalights"
         and v.screen_percentage == 60
         and not v.is_pure_sp
     )
-    assert v.cvars == {"r.ScreenPercentage": "60", "sg.AntiAliasingQuality": "2"}
+    assert v.cvars["r.ScreenPercentage"] == "60"
+    assert v.cvars["r.TSR.History.ScreenPercentage"] == "100"
+    assert not any(
+        k.startswith("sg.") for k in v.cvars
+    )  # 그룹 명령은 다른 그룹까지 바꿔 개별 cvar 로 줌
     assert v.ini == {"r.MegaLights.EnableForProject": "True"}
-    assert Variant.parse("sp60").is_pure_sp and not Variant.parse("aa2").is_pure_sp
+    assert Variant.parse("sp60").is_pure_sp and not Variant.parse("tsr100").is_pure_sp
 
 
 @pytest.mark.parametrize(
     ("name", "match"),
     [
         ("sp60+", "빈 조합"),
-        ("+aa2", "빈 조합"),
+        ("+tsr100", "빈 조합"),
         ("sp60+sp60", "중복"),
         ("sp60+sp50", "내부 해상도 판 여러 개"),
         ("smrt4+smrt_low", "충돌"),
@@ -887,18 +891,19 @@ def test_megalights_pass_is_read():
 def test_resume_appends_new_variants_to_previous_order(tmp_path):
     r, _ = _runner(tmp_path)
     r.collect(((640, 360),), (Variant.parse("sp100"), Variant.parse("sp50")))
-    out = r.collect(((640, 360),), (Variant.parse("sp100+aa2"),), resume=True)
-    assert out["order"] == ["640x360_sp100", "640x360_sp50", "640x360_sp100+aa2"]
+    out = r.collect(((640, 360),), (Variant.parse("sp100+tsr100"),), resume=True)
+    assert out["order"] == ["640x360_sp100", "640x360_sp50", "640x360_sp100+tsr100"]
     assert out["ok"] and len(out["runs"]) == 3
 
 
 def test_report_curve_uses_pure_sp_only_and_pareto(tmp_path):
-    rep = _report(tmp_path, variants=("sp100", "sp100", "sp70", "sp70+aa2", "sp50"))
+    rep = _report(tmp_path, variants=("sp100", "sp100", "sp70", "sp70+tsr100", "sp50"))
     res = rep.build(1.0)
     rows = res["table"]["R01"]["640x360"]
     assert [k for k, _ in rep._curve(rows)] == ["sp100", "sp70", "sp50"]
     assert (
-        rows["sp70+aa2"]["screen_percentage"] == 70 and not rows["sp70+aa2"]["pure_sp"]
+        rows["sp70+tsr100"]["screen_percentage"] == 70
+        and not rows["sp70+tsr100"]["pure_sp"]
     )
     front = res["pareto"]["R01"]["640x360"]
     assert "sp100#2" not in front and front[0] == "sp50"  # 가장 빠른 판은 늘 앞섬

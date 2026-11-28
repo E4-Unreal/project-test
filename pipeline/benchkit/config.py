@@ -1,6 +1,6 @@
 """벤치 설정(순수): pipeline/bench_defaults.yaml 공용 기본값 + scene.yaml bench: 덮어쓰기 → 검증된 BenchConfig.
 
-- 판(Variant): spNN(내부 해상도 NN %), 이름 있는 판(품질 설정·진단), 또는 '+' 로 이은 조합(sp60+aa2)
+- 판(Variant): spNN(내부 해상도 NN %), 이름 있는 판(품질 설정·진단), 또는 '+' 로 이은 조합(sp60+tsr100)
 - ini 는 시작 때만 먹는 설정(-ini:Engine 덮어쓰기), cvars 는 시작 뒤 콘솔 명령
 - 방·카메라 이름은 [A-Za-z0-9_]+ 만(출력 파일 이름 끝 대조에 씀), 카메라 좌표는 도면 좌표(m)
 - body(CCTV 하우징·카메라별 near clip)는 그 액터를 만들 때 열 예정이라 지금은 오류
@@ -36,14 +36,34 @@ NAMED_VARIANTS: dict[str, tuple[dict, dict]] = {
         },
     ),
     "lumen_off": ({}, {"r.DynamicGlobalIlluminationMethod": "0"}),  # 진단 전용
-    # 품질 설정 후보(Epic → 한 단계 낮춤). 확장성 그룹(sg.*)은 그 그룹의 개별 cvar 를 한꺼번에 덮어씀
+    # 품질 설정 후보(Epic → High 값). 확장성 그룹 명령(sg.AntiAliasingQuality 등)은 게임 시작 직후 주면 엔진이 다른 그룹
+    # (ShadowQuality@2 등)까지 다시 적용해(2026-11-28 bench 로그) 그룹 하나의 효과를 못 갈라 그 단계의 개별 cvar 를 직접 줌
     "smrt4": (
         {},
         {"r.Shadow.Virtual.SMRT.RayCountLocal": "4"},
-    ),  # 조명 그림자 광선 8 → 4(High 값)
-    "shadow2": ({}, {"sg.ShadowQuality": "2"}),  # 그림자 그룹 High
-    "aa2": ({}, {"sg.AntiAliasingQuality": "2"}),  # TSR 기록 해상도 200 → 100 %
-    "refl2": ({}, {"sg.ReflectionQuality": "2"}),  # Lumen 반사 High
+    ),  # 조명 그림자 광선 8 → 4
+    "shadow2": (
+        {},
+        {"sg.ShadowQuality": "2"},
+    ),  # 그림자 그룹 High(로그상 이 그룹만 바뀜)
+    "tsr100": (  # AntiAliasingQuality@2 의 TSR 값: 기록 해상도 200 → 100 %
+        {},
+        {
+            "r.TSR.History.ScreenPercentage": "100",
+            "r.TSR.History.UpdateQuality": "2",
+            "r.TSR.RejectionAntiAliasingQuality": "1",
+        },
+    ),
+    "lrefl2": (  # ReflectionQuality@2 의 반사 값: Lumen 반사 반 해상도·재구성 표본 5 → 3
+        {},
+        {
+            "r.Lumen.Reflections.DownsampleFactor": "2",
+            "r.Lumen.Reflections.ScreenSpaceReconstruction.NumSamples": "3",
+            "r.Lumen.Reflections.ScreenSpaceReconstruction.MinWeight": "1",
+            "r.SSR.Quality": "2",
+            "r.SSR.HalfResSceneColor": "1",
+        },
+    ),
     "megalights": (
         {"r.MegaLights.EnableForProject": "True"},
         {},
@@ -95,7 +115,7 @@ class Variant:
 
     @staticmethod
     def parse(name: str) -> Variant:
-        """'sp70'·'rt_off'·'sp60+aa2'(조합) → 판. 모르는 판·빈 토큰·중복·같은 설정 충돌은 ConfigError"""
+        """'sp70'·'rt_off'·'sp60+tsr100'(조합) → 판. 모르는 판·빈 토큰·중복·같은 설정 충돌은 ConfigError"""
         if "+" not in name:
             return Variant._parse_one(name)
         tokens = name.split("+")
