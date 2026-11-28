@@ -447,7 +447,7 @@ GHOST_VARIANTS = {
     "screen_traces_off": {"r.Lumen.ScreenProbeGather.ScreenTraces": 0},
     "hwrt_on": {"r.Lumen.HardwareRayTracing": 1},
     "hwrt_off": {"r.Lumen.HardwareRayTracing": 0},
-    # 성능 후보의 화질 비교용(run_space perf 판과 같은 값)
+    # 성능 후보의 화질 비교용(run_space bench 의 spNN 판과 같은 값)
     "sp67": {"r.ScreenPercentage": 67},
     "sp75": {"r.ScreenPercentage": 75},
     "smrt_low": {

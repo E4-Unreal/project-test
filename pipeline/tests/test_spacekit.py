@@ -206,6 +206,15 @@ def test_scene_rejects_unknown_key():
         scene.parse_scene("x", {"schema_version": 1, "lightz": {}})
 
 
+def test_scene_bench_passes_raw_dict():
+    """bench: 는 원문 그대로 넘기고 검증은 benchkit.config"""
+    raw = {"variants": ["sp100"], "rooms": {"R01": {"cameras": []}}}
+    assert scene.parse_scene("x", {"schema_version": 1, "bench": raw}).bench == raw
+    assert scene.parse_scene("x", {"schema_version": 1}).bench == {}
+    with pytest.raises(TypeError, match="bench 는 매핑"):
+        scene.parse_scene("x", {"schema_version": 1, "bench": [1]})
+
+
 def test_scene_lights_need_size():
     doc = {"schema_version": 1, "rooms": {"R01": {"lights": {"grid": [1, 1]}}}}
     with pytest.raises(ValueError, match="lights.size"):

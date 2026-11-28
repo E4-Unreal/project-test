@@ -19,7 +19,15 @@
 | `unreal/ue_capture.py` | 촬영(확장성 단계별 실내, 위 시점 그룹 숨김·토글 검사, 열림 미리보기), 잔상 진단(`ghost`) |
 | `unreal/ue_toggle_group.py` | 열린 에디터에서 토글 그룹 켜기·끄기(저장 안 함) |
 | `unreal/shot_image.py` | 촬영 PNG 지표(띠 휘도, 두 장 평균 절대 차이), 토글 검사 쌍·기준 |
-| `run_space.py` | 단계 실행(창 없이), 결과 JSON 판정 |
+| `benchkit/config.py` | 벤치 설정: `bench_defaults.yaml` + `scene.yaml` `bench:` 합치기·검증, 판(`spNN`·진단 판) |
+| `benchkit/plan.py` | 방별 카메라(지정·촬영 시점·방 가운데)·여유 검사·시퀀스 키 → 계획 JSON(UE 좌표) |
+| `benchkit/apt.py` | AutomatedPerfTesting ini 블록(지금 도는 공간 하나), 게임 실행 명령 |
+| `benchkit/csvprof.py` | CSV 프로파일 한 번 파싱 → 구간·0.5 s 묶음·요약·GPU 패스 |
+| `benchkit/quality.py` | 화질 지표(numpy SSIM·PSNR·저하율) |
+| `benchkit/runner.py` | 해상도 × 판 실행, 출력 모으기, ini 쓰기·복원(백업), 판마다 결과 저장·재개 |
+| `benchkit/report.py` | 가성비 판정, 배율 적용 확인, 그래프·비교 이미지 |
+| `unreal/ue_bench_sequence.py` | 에디터 Python: 계획 JSON 대로 벤치 시퀀스·벤치 맵·고정 카메라만 만듦 |
+| `run_space.py` | 단계 실행(창 없이), 결과 JSON 판정, bench·bench-report 진입 |
 
 `spacekit` 은 PyYAML 만 쓰는 순수 패키지라 블렌더(3.13)·언리얼(3.11)·pytest 가 같은 코드를 읽는다.
 PyYAML 은 `pipeline/.pylib`(gitignore)에 둔다.
@@ -30,11 +38,11 @@ PyYAML 은 `pipeline/.pylib`(gitignore)에 둔다.
 uv run --script pipeline/run_space.py <id> setup          # 처음 한 번: 블렌더 파이썬으로 pyyaml==6.0.3 을 .pylib 에 설치
 uv run --script pipeline/run_space.py <id> all            # parts → level → check → capture
 uv run --script pipeline/run_space.py <id> ghost [--ghost-variants current,fxaa]   # 카메라 이동 잔상 진단(all 에 없음)
-uv run --script pipeline/run_space.py <id> perf [--perf-variants current,sp67]     # 게임 모드 FPS·GPU 패스 측정(all 에 없음)
-uv run --script pipeline/run_space.py <id> bench [--bench-res 1920x1080,1280x720] # 방별 성능·화질(엔진 AutomatedPerfTesting, 창 없이, all 에 없음)
+uv run --script pipeline/run_space.py <id> bench [--variants sp100,sp50] [--resolutions 1280x720] [--resume]  # 방별 성능·화질(all 에 없음)
+uv run --script pipeline/run_space.py <id> bench-report [--force]               # 측정 없이 보고서만(결과 같으면 건너뜀)
 uv run --script pipeline/run_space.py <id> {parts|level|check|capture} \
   [--blender EXE] [--editor EXE] [--project .uproject] [--scalability 0,1,2,3,4] [--rebuild-shared] [--timeout s]
-uvx --with pyyaml==6.0.3 --with psutil pytest -q pipeline/tests   # 공간마다 expect.yaml 로 매개변수화
+uvx --with pytest-xdist --with pyyaml==6.0.3 --with psutil --with numpy --with pillow --with matplotlib   pytest -n auto --dist loadfile -q pipeline/tests   # 공간마다 expect.yaml 로 매개변수화
 ```
 
 - 블렌더·에디터 위치: 인자 → `BLENDER_EXE`·`UE_EDITOR_EXE` → 알려진 설치 경로(에디터는 `.uproject` 의 엔진 버전).
@@ -46,7 +54,7 @@ uvx --with pyyaml==6.0.3 --with psutil pytest -q pipeline/tests   # 공간마다
 - 언리얼 단계는 에디터 로그를 읽어 재질 사용 플래그 경고(`MapCheck: Warning: … bUsedWithNanite 사용 플래그가 빠져`)가
   1건이라도 있으면 실패로 본다. 그 밖의 `Warning:`·`Error:` 줄 수는 결과의 `editor_log` 에 남긴다.
 - stdout 예: `{"space":"dt-space","steps":{"parts":{"ok":true,"parts":43,"s":3.4},…},"ok":true}`
-- 증분 실행은 없다(매번 전체 재생성, 사용자 결정: 최적화는 나중).
+- 단계 증분 실행은 없다(매번 전체 재생성, 사용자 결정: 최적화는 나중). 예외: bench 는 `--resume`, bench 보고서는 결과가 같으면 건너뜀.
 
 ## 생성물
 
@@ -127,21 +135,34 @@ uvx --with pyyaml==6.0.3 --with psutil pytest -q pipeline/tests   # 공간마다
   `ghost` 진단에서 하드웨어 경로만 켜고 끈 비교: 회전 멈춘 직후 차이 8.28 → 2.14, 올려다본 천장 휘도 96 → 137, 천장 얼룩
   2.81 → 1.54(0~255). TSR 대신 TAA·FXAA 는 얼룩·잔상이 그대로라 원인이 아니다. 얼룩이 생기는 내부 원인(Nanite 대체
   메시·RT 프록시 등)은 확인하지 못했다.
-- `perf` 측정: 에디터 없이 게임 모드(`-game -RenderOffscreen`, 1280×720, 기본 맵 PlayerStart)를 판마다 새로 띄워 CSV
-  프로파일러로 900 프레임 기록(앞 300 버림) → FPS·GPU 시간·GPU 패스 상위(`r.GPUCsvStatsEnabled`). 판 설정은 그 실행에만
-  준다. 명령줄 `-csvCaptureFrames` 는 UE 5.7 에서 RHI 초기화 전 레이 트레이싱 확인 어서션으로 바로 죽어 맵 로드 뒤 콘솔로
-  시작한다. 2026-11-28 측정(780M): 현재 31.4 FPS, 가장 큰 패스 Lights 18 ms(RectLight 9개 셰이딩·그림자),
-  레이 트레이싱 전체 끔은 차이 없음.
+- 게임 모드 정지 FPS 측정(옛 `perf`, 2026-11-28 780M): 현재 31.4 FPS, 가장 큰 패스 Lights 18 ms(RectLight 9개
+  셰이딩·그림자), 레이 트레이싱 전체 끔은 차이 없음. 창 모드와 오프스크린 차이는 흔들림 수준(31.4 대 30.8 FPS)이라
+  `perf` 는 없애고 `bench --variants`(판: `spNN`, `rt_off`·`vsm_off`·`shadows_off`·`smrt_low`·`lumen_off`)로 합쳤다.
+  명령줄 `-csvCaptureFrames` 는 UE 5.7 에서 RHI 초기화 전 레이 트레이싱 확인 어서션으로 바로 죽는다(플러그인은 맵 로드 뒤 시작).
 - `bench` 비교(방별, 창 없이): 엔진 AutomatedPerfTesting 플러그인(실험 단계, `Test.uproject` 에서 켬)의 테스트
-  컨트롤러로 돈다.
-  - 준비(에디터 Python `ue_bench_sequence.py`): 방마다 카메라 시퀀스(예열 10 s → 정면 정지 → 좌우 90° 회전 → 멈춤 6 s
-    → 올려다보기 → 올려다본 채 회전 → 멈춤 6 s)와, 메인 맵 사본 `Bench/L_<Asset>_Bench`(PlayerStart 를 슬래브 아래로
-    옮겨 기본 폰(구)이 안 보임, 방마다 고정 테스트 카메라 `<방>_front`·`<방>_lookup`). 저장소에 넣지 않고 매번 만든다.
-  - 설정: `DefaultEngine.ini` 의 자동 생성 블록(`; >>> run_space bench`)에 방별 맵·시퀀스 짝과 고정 카메라 설정을 쓴다.
-  - 실행: 해상도 × 판마다 `-game -RenderOffscreen -gauntlet=AutomatedSequencePerfTest`(회전 구간 FPS, 회전·멈춤은
-    0.5 s 묶음별 FPS·GPU 패스)와 `-gauntlet=AutomatedPlacedStaticCameraPerfTest`(카메라별 FPS·엔진 스크린샷)를 띄운다.
-    시퀀스 재생·CSV 기록·스크린샷·종료는 플러그인이 하고 Python 은 결과만 모은다(`results/bench_runs.json`,
-    사진 `bench/<방>/<해상도>_<판>/`).
+  컨트롤러로 돈다. 다른 공간도 코드는 그대로, `scene.yaml` `bench:` 만 바꾼다(공용 기본값 `bench_defaults.yaml`).
+  - 계획(`benchkit/plan.py`, 순수): 방마다 카메라(지정 `cameras` → 실내 촬영 시점 → 방 가운데), 카메라마다 정면·올려다보기
+    고정 카메라 `<방>_<카메라>_front|lookup`, 회전 시퀀스는 방마다 하나(`sequence_camera`). 설정 좌표(m)를 UE 좌표(cm)로
+    바꾼 뒤 각도를 구한다(Y 반전). 눈이 그 방 밖이거나 벽·기둥·천장·바닥과 0.12 m(전역 near clip 0.10 + 여유) 안이면 오류.
+    결과 `results/bench_plan.json`.
+  - 준비(에디터 Python `ue_bench_sequence.py`): 계획대로 시퀀스(예열 10 s → 정면 정지 → 좌우 90° 회전 → 멈춤 6 s
+    → 올려다보기 → 올려다본 채 회전 → 멈춤 6 s)와 메인 맵 사본 `Bench/L_<Asset>_Bench`(PlayerStart 를 슬래브 아래로
+    옮겨 기본 폰(구)이 안 보임, 고정 카메라)를 만든다. 저장소에 넣지 않고 매번 만든다.
+  - 설정: 엔진은 한 ini 의 같은 섹션을 합쳐 공간별 블록을 여럿 둘 수 없다. 그래서 `DefaultEngine.ini` 에 지금 도는 공간의
+    블록(`; >>> run_space bench`) 하나를 실행 직전에 쓰고, 끝나면(실패해도) 원문 바이트 그대로 되돌린다. 원문은
+    `build/<id>/DefaultEngine.ini.bak` 에 남겨 강제 종료로 못 되돌렸으면 다음 `bench` 시작 때 먼저 복원한다. 저장소의
+    ini 에는 블록이 없는 것이 기준이다.
+  - 실행: 해상도 × 판마다(순차, GPU 독점) `-game -RenderOffscreen -gauntlet=AutomatedSequencePerfTest`(회전 구간 FPS,
+    회전·멈춤은 0.5 s 묶음별 FPS·GPU 패스)와 `-gauntlet=AutomatedPlacedStaticCameraPerfTest`(카메라별 FPS·엔진
+    스크린샷)를 띄운다. 판이 끝날 때마다 `results/bench_runs.json` 을 원자적으로 쓰고(계획 해시 포함), 사진은
+    `bench/<방>/<해상도>_<결과 키>/`(같은 판 반복은 `sp100#2` → `sp100_2`). `--resume` 은 계획 해시가 같을 때만
+    끝난 판(결과 있고 오류 없음)을 건너뛴다.
+  - 보고서(`bench-report`, bench 끝에도 자동): 기준 판(`sp100` 첫 실행) 대비 고정 카메라 스크린샷의 화질 저하율
+    (1-SSIM, %)·PSNR, 노이즈 바닥(기준 판 반복끼리의 저하율), 가성비 지점(저하율 ≤ 노이즈 바닥 + 1 %p 중 FPS 최고)과
+    그 판의 멈춘 직후 0.5 s 묶음 FPS. 화질은 정지 화질 기준(TSR 수렴 뒤)이다. 로그의 `r.ScreenPercentage` 는 명령
+    메아리일 뿐이라, 배율을 낮출수록 기본 패스·TSR GPU 시간이 줄어드는지(노이즈 허용) 검사해 어긋나면 경고한다.
+    결과 `results/bench_quality.json`·`bench_quality.png`·`bench_compare_<방>_<해상도>_<카메라>.png`, 결과가 같으면
+    다시 그리지 않는다(`--force`).
   - Gauntlet(`RunUAT RunUnreal -build=editor`)으로도 돌지만, 패키징 빌드(Client 역할)를 전제로 결과를 거둬 에디터
     빌드에서는 CSV 가 임시 폴더와 함께 지워진다. 그래서 컨트롤러를 직접 띄운다. 서버에서도 같은 명령으로 돌릴 수 있지만
     렌더링은 GPU 가 필요하다(`-nullrhi` 는 그리지 않아 측정 불가).

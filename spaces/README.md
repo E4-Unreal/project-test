@@ -21,7 +21,7 @@ spaces/<id>/
   survey/measurements.yaml   # 받은 수치·진술 그대로(고치지 않음): 값, 단위, 안목/중심, 출처(세션·날짜), 원문 확인 여부
   survey/photos/             # 받은 사진(EXIF 지운 뒤, 일반 git)
   floorplan.yaml             # 공간 도면(벽 중심선 m). 가정값은 요소마다 assumed
-  scene.yaml                 # 도면에 없는 공간별 값(방 폴더, 소속 지정, 외벽, 조명, 환경, 촬영 시점)
+  scene.yaml                 # 도면에 없는 공간별 값(방 폴더, 소속 지정, 외벽, 조명, 환경, 촬영 시점, 벤치)
   expect.yaml                # 독립 검사 기준(평면도·기록에서 손으로 옮긴 값)
 ```
 
@@ -48,6 +48,10 @@ spaces/<id>/
      `hide`(그 시점에서 숨길 토글 그룹 목록: `ceiling`, `ceiling_devices`, 모르는 그룹은 오류). 위 시점은 보통
      `hide: [ceiling]`(천장만 숨기고 장치는 보임)이고, 같은 위치에서 `hide` 만 다른 시점을 두면 토글 검사가 그 사진 쌍을 비교한다
      (예: dt-space 의 `top`·`top_bare`·`top_closed`).
+   - 벤치 `bench:`(선택): 공용 기본값 `pipeline/bench_defaults.yaml` 에서 바꿀 것만 쓴다. 방마다 `cameras[]`
+     (`name`·`eye`·`at`·`fov`, 원본 좌표 m, 이름은 영문·숫자·밑줄)와 `sequence_camera`(회전 시퀀스 시작 카메라, 기본 첫 카메라),
+     그 밖에 `resolutions`·`variants`(`spNN` 내부 해상도 % 또는 진단 판)·`segments`·`static_times`. 카메라를 안 쓰면
+     그 방 실내 촬영 시점, 그것도 없으면 방 가운데. 검증은 `pipeline/benchkit/config.py`.
 4. **검사 기준(`expect.yaml`)**
    - 실측·사진·평면도에서 **독립적으로** 손으로 옮긴 값만 쓴다. 모듈 계산 결과를 복사하지 않는다.
    - 벽·개구부 범위, 개구부 소속 방, 피벗, 문 열림 방위(`open_side`), 창 열림 방위(`window_out_side`), 액터 경계,

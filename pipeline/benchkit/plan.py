@@ -1,0 +1,190 @@
+"""벤치 계획(순수): 공간 모델 + BenchConfig → 방별 카메라·시퀀스 키·에셋 경로(에디터와 실행기가 같이 읽는 JSON).
+
+- 카메라: 설정의 cameras, 없으면 그 방 첫 실내 촬영 시점(view, 열림 아님), 그것도 없으면 방 가운데 eye_z 에서 긴 축 방향
+- 카메라마다 정면(at)·올려다보기(lookup_pitch) 한 쌍이 고정 카메라 테스트, 회전 시퀀스는 방마다 하나(sequence_camera)
+- 좌표: 설정은 도면 좌표(m), 계획은 UE 좌표(cm)·UE 각도. 각도는 변환 뒤 좌표로 구함(Y 축 반전)
+- 여유 검사: AutomatedPerfTestStaticCamera 는 전역 near clip 으로 그려서 VIEW_CAMERA 반경으로만 검사
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import math
+from dataclasses import asdict, dataclass
+
+from spacekit.camera import VIEW_CAMERA, room_obstacles
+from spacekit.coords import to_ue
+
+from .config import BenchConfig, CameraSpec, ConfigError
+
+PLAYER_START_Z = (
+    -5000.0
+)  # 벤치 맵 PlayerStart 높이(cm, 슬래브 아래: 기본 폰이 안 보이게)
+SPACES_ROOT = "/Game/Spaces"
+
+
+@dataclass(frozen=True)
+class PlanCamera:
+    """고정 카메라 하나(UE 좌표 cm·각도 도). label = <방>_<카메라>_<front|lookup>"""
+
+    label: str
+    room: str
+    kind: str
+    eye_ue: tuple[float, float, float]
+    pitch: float
+    yaw: float
+    fov: float
+
+
+def aim(eye_ue, at_ue) -> tuple[float, float]:
+    """UE 좌표 두 점 → (pitch, yaw) 도"""
+    dx, dy, dz = at_ue[0] - eye_ue[0], at_ue[1] - eye_ue[1], at_ue[2] - eye_ue[2]
+    return (
+        math.degrees(math.atan2(dz, math.hypot(dx, dy))),
+        math.degrees(math.atan2(dy, dx)),
+    )
+
+
+def _in_room(r, eye) -> bool:
+    return r.x0 <= eye[0] <= r.x1 and r.y0 <= eye[1] <= r.y1
+
+
+def default_camera(model, rid: str, eye_z: float) -> CameraSpec:
+    """지정 카메라 없는 방: 첫 실내 촬영 시점, 없으면 방 가운데에서 긴 축 방향"""
+    r = model.rooms[rid]
+    for c in model.captures:
+        if c.kind == "view" and not c.open and c.eye and _in_room(r, c.eye):
+            return CameraSpec("view", rid, tuple(c.eye), tuple(c.at), float(c.fov))
+    cx, cy = r.center
+    long_x = (r.x1 - r.x0) >= (r.y1 - r.y0)
+    at = (r.x1, cy, eye_z) if long_x else (cx, r.y1, eye_z)
+    return CameraSpec("center", rid, (cx, cy, eye_z), at, 90.0)
+
+
+def clearance_problems(model, cam: CameraSpec) -> list[str]:
+    """카메라 눈이 그 방 안이고 벽·기둥·천장·바닥에서 여유 반경 이상인지(비면 통과)"""
+    room, items = room_obstacles(model.rooms, model.columns, cam.eye)
+    if room != cam.room:
+        return [f"카메라 {cam.room}.{cam.name} 눈 {cam.eye} 이 방 {cam.room} 안에 없음"]
+    need = VIEW_CAMERA.radius
+    return [
+        f"카메라 {cam.room}.{cam.name} 여유 부족: {what}까지 {d:.3f} m < {need:.3f} m"
+        for what, d in items
+        if d < need - 1e-9
+    ]
+
+
+def sequence_keys(config: BenchConfig) -> tuple[list, dict, int]:
+    """구간 끝마다 [프레임, pitch 누적, yaw 누적] 키, 구간 범위 {이름: [시작 s, 끝 s]}, 전체 프레임"""
+    t, pitch, yaw = 0.0, 0.0, 0.0
+    keys = [[0, 0.0, 0.0]]
+    ranges = {}
+    for s in config.segments:
+        ranges[s.name] = [round(t, 4), round(t + s.duration, 4)]
+        t += s.duration
+        pitch += s.d_pitch
+        yaw += s.d_yaw
+        keys.append([round(t * config.fps), pitch, yaw])
+    return keys, ranges, round(t * config.fps)
+
+
+def _r(v: float) -> float:
+    return round(v + 0.0, 4)
+
+
+@dataclass(frozen=True)
+class BenchPlan:
+    """공간 하나의 벤치 계획"""
+
+    space_id: str
+    asset: str
+    map: str
+    source_map: str
+    folder: str
+    rooms: dict
+    cameras: tuple[PlanCamera, ...]
+    config: BenchConfig
+
+    @staticmethod
+    def from_model(model, config: BenchConfig) -> BenchPlan:
+        """모델(방·기둥·촬영 시점) + 설정 → 계획. 카메라 이름·위치·여유가 틀리면 ConfigError"""
+        unknown = sorted(set(config.rooms) - set(model.rooms))
+        if unknown:
+            raise ConfigError(
+                f"벤치 설정 읽기 실패: bench.rooms 에 도면에 없는 방 {unknown}(있는 방 {sorted(model.rooms)})"
+            )
+        asset = model.config.asset_name
+        folder = f"{SPACES_ROOT}/{asset}/Bench"
+        _, ranges, _ = sequence_keys(config)
+        lookup = next(s.d_pitch for s in config.segments if s.name == "tilt_up")
+        rooms, cameras, problems = {}, [], []
+        for rid in sorted(model.rooms):
+            rb = config.rooms.get(rid)
+            specs = list(rb.cameras) if rb and rb.cameras else []
+            if not specs:
+                specs = [default_camera(model, rid, config.eye_z)]
+            seq_name = (rb.sequence_camera if rb else None) or specs[0].name
+            for cam in specs:
+                problems += clearance_problems(model, cam)
+                eye = to_ue(*cam.eye)
+                pitch, yaw = aim(eye, to_ue(*cam.at))
+                for kind, p in (("front", pitch), ("lookup", lookup)):
+                    cameras.append(
+                        PlanCamera(
+                            f"{rid}_{cam.name}_{kind}",
+                            rid,
+                            kind,
+                            eye,
+                            _r(p),
+                            _r(yaw),
+                            cam.fov,
+                        )
+                    )
+                if cam.name == seq_name:
+                    rooms[rid] = {
+                        "sequence": f"{folder}/LS_{asset}_Bench_{rid}",
+                        "camera": cam.name,
+                        "eye_ue": list(eye),
+                        "pitch": _r(pitch),
+                        "yaw": _r(yaw),
+                        "fov": cam.fov,
+                        "segments_s": ranges,
+                    }
+        if problems:
+            raise ConfigError("; ".join(problems))
+        return BenchPlan(
+            space_id=model.config.space_id,
+            asset=asset,
+            map=f"{folder}/L_{asset}_Bench",
+            source_map=f"{SPACES_ROOT}/{asset}/Maps/L_{asset}",
+            folder=folder,
+            rooms=rooms,
+            cameras=tuple(cameras),
+            config=config,
+        )
+
+    def to_json(self) -> dict:
+        """에디터 스크립트·실행기가 읽는 계획 JSON(판·해상도는 넣지 않음: resume 때 판을 더해도 계획 해시 유지)"""
+        keys, _, total = sequence_keys(self.config)
+        return {
+            "space_id": self.space_id,
+            "asset": self.asset,
+            "map": self.map,
+            "source_map": self.source_map,
+            "folder": self.folder,
+            "fps": self.config.fps,
+            "total_frames": total,
+            "keys": keys,
+            "player_start_z": PLAYER_START_Z,
+            "sequence_start_delay_s": self.config.sequence_start_delay_s,
+            "static_times": self.config.static_times,
+            "rooms": self.rooms,
+            "cameras": [{**asdict(c), "eye_ue": list(c.eye_ue)} for c in self.cameras],
+        }
+
+
+def plan_hash(plan_json: dict) -> str:
+    """계획 JSON 의 내용 해시(키 정렬): resume 때 설정이 바뀌었는지 확인"""
+    text = json.dumps(plan_json, sort_keys=True, ensure_ascii=False)
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]

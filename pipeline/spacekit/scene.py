@@ -30,6 +30,7 @@ _TOP_KEYS = {
     "lights",
     "environment",
     "captures",
+    "bench",  # 벤치 설정: 원문 dict 그대로 넘기고 검증은 benchkit.config
 }
 _CAPTURE_KEYS = {"name", "kind", "eye", "at", "fov", "ev100", "open", "hide"}
 
@@ -68,6 +69,9 @@ class SpaceConfig:
     sun_lux: float = SUN_LUX
     indoor_ev100: float = INDOOR_EV100
     captures: tuple[Capture, ...] | None = None  # None 이면 자동 시점
+    bench: dict = field(
+        default_factory=dict
+    )  # scene.yaml bench: 원문(검증은 benchkit.config)
 
     @staticmethod
     def load(space_dir: Path) -> SpaceConfig:
@@ -162,7 +166,16 @@ def parse_scene(space_id: str, doc: dict, src: str = "scene.yaml") -> SpaceConfi
         sun_lux=float(env.get("sun_lux", SUN_LUX)),
         indoor_ev100=float(env.get("indoor_ev100", INDOOR_EV100)),
         captures=captures,
+        bench=_bench(doc.get("bench"), src),
     )
+
+
+def _bench(value, src: str) -> dict:
+    if value is None:
+        return {}
+    if not isinstance(value, dict):
+        raise TypeError(f"scene 읽기 실패: bench 는 매핑 ({src})")
+    return value
 
 
 def _capture(c: dict, src: str) -> Capture:

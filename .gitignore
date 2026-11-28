@@ -92,5 +92,5 @@ __pycache__/
 /build/
 pipeline/.pylib/
 
-# 성능 비교용 벤치 시퀀스(run_space perf 가 매번 다시 만듦)
+# 성능 비교용 벤치 시퀀스·맵(run_space bench 가 매번 다시 만듦)
 Test/Content/Spaces/*/Bench/
