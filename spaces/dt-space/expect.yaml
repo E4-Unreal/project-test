@@ -40,9 +40,10 @@ floor:
 sashes: [Window_N1_Sash_00, Window_N2_Sash_00, Window_N2_Sash_01, Window_N2_Sash_10,
          Window_N3_Sash_10, Window_N3_Sash_11, Window_N4_Sash_10, Window_N4_Sash_11]
 led_count: 9
-# 쌍미닫이 두 창짝의 깊이 차(레일 25 mm)
+# 쌍미닫이 두 창짝의 깊이 차(레일 25 mm). 끝까지 열면 서로의 닫힌 자리(Sash_10 [0.05, 1.00] ↔ Sash_11 [0.95, 1.90] m)
 sliding_pairs_m:
   - [Window_N3_Sash_10, Window_N3_Sash_11, 0.025]
+  - [Window_N4_Sash_10, Window_N4_Sash_11, 0.025]
 
 folders:
   Wall_W1: Structure/Walls

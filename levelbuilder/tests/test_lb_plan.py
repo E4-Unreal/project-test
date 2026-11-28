@@ -96,6 +96,39 @@ def test_sliding_sashes_staggered(case):
         assert abs(d) == pytest.approx(gap * 100, abs=1e-3)
 
 
+def _sash_x_range(model, label: str, opened: bool) -> tuple[float, float]:
+    """창짝 X 범위(m, 창틀 로컬: 개구부 시작 0). opened 면 열린 이동을 더함"""
+    p = _placement(model, label)
+    o = model.openings[p.ident]
+    row, col = int(label[-2]), int(label[-1])
+    cell = next(c for c in parts.window_cells(o) if (c.row, c.col) == (row, col))
+    px = parts.sash_pivot(o, cell)[0]
+    boxes = parts.sash_boxes(o, cell, "sash")
+    x0 = px + min(b.x0 for b in boxes)
+    x1 = px + max(b.x1 for b in boxes)
+    if opened:
+        # 언리얼 이동(cm, y 반전) → 벽 진행 방향 m
+        dx, dy = model.walls[o.wall].direction
+        off = p.open.offset
+        shift = (off[0] * dx - off[1] * dy) / 100
+        x0, x1 = x0 + shift, x1 + shift
+    return x0, x1
+
+
+def test_sliding_sashes_open_to_the_end(case):
+    # 끝까지 연 창짝: 창틀 안쪽 [WIN_FRAME, 폭 − WIN_FRAME] 안이고, 자리는 상대 창짝의 닫힌 자리
+    model, expect = case
+    for a, b, _gap in expect.get("sliding_pairs_m", []):
+        width = model.openings[_placement(model, a).ident].width
+        for moved, other in ((a, b), (b, a)):
+            x0, x1 = _sash_x_range(model, moved, opened=True)
+            assert x0 >= parts.WIN_FRAME - TOL, moved
+            assert x1 <= width - parts.WIN_FRAME + TOL, moved
+            assert (x0, x1) == pytest.approx(
+                _sash_x_range(model, other, opened=False), abs=TOL
+            ), moved
+
+
 def test_wall_boxes_cover_wall_minus_openings(case):
     # 상자 부피 합 = 벽 부피 − 개구부 부피(상자 조립이 빈틈·겹침 없이 맞는지)
     model, _ = case

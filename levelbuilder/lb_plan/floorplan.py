@@ -82,7 +82,7 @@ class Opening:
     swing: str = ""
     open_angle: float | None = None  # 도, 없으면 scene opening_defaults
     open_to: str = ""  # 창만: inside | outside(기본 바깥)
-    open_distance: float | None = None  # m, 미닫이 이동(기본 칸 폭 절반)
+    open_distance: float | None = None  # m, 미닫이 이동(기본 끝까지)
     parent: str = ""  # 문·창 BP 부모 클래스(언리얼 경로), 없으면 scene level_builder
     component: str = ""  # 계약 구현 컴포넌트 클래스, 없으면 scene level_builder
 

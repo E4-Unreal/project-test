@@ -5,7 +5,7 @@
 - 창의 바깥쪽 = 개구부가 속한 방의 윤곽 중심 반대편 벽 법선
   - 위걸이: 아래 가장자리가 바깥쪽으로 25° 기울어짐(언리얼 roll, +roll 이면 아래 가장자리가 원본 왼쪽 법선 쪽)
   - 옆열림: 경첩 반대 가장자리가 바깥쪽으로 30°
-  - 미닫이: 맞닿는 쪽으로 칸 폭 절반 이동
+  - 미닫이: 맞닿는 쪽으로 끝까지 이동(이웃 미닫이 칸 맑은 폭 − WIN_FRAME/2, 창짝이 반대편 창틀 안쪽 면에 닿음)
   - 각도 기본값은 scene.yaml opening_defaults, 개구부별 open_angle·open_to(창)·open_distance(미닫이)로 덮음
 - to_contract: 언리얼 계약(FLevelBuilderMotion: 부품 로컬 축·각도, 로컬 이동) 형식으로 바꿈
 """
@@ -16,6 +16,7 @@ import math
 from dataclasses import dataclass
 
 from .floorplan import Opening, Room, Wall
+from .parts import WIN_FRAME, window_cells
 from .scene import OpeningDefaults
 
 COMPASS = {(0, 1): "north", (0, -1): "south", (1, 0): "east", (-1, 0): "west"}
@@ -112,13 +113,30 @@ def sash_open(
         toward = (
             1 if cell.col + 1 < len(cols) and cols[cell.col + 1] == "sliding" else -1
         )
-        distance = opening.open_distance or (cell.x1 - cell.x0) / 2
+        distance = opening.open_distance or sliding_travel(opening, cell, toward)
         shift = distance * toward
         dx, dy = wall.direction
         return Motion(
             offset=(round(dx * shift * 100, 4), round(-dy * shift * 100, 4), 0.0)
         )
     raise ValueError(f"창 {opening.ident} 개폐 방식 {cell.op!r} 열린 자세 없음")
+
+
+def sliding_travel(opening: Opening, cell, toward: int) -> float:
+    """미닫이 기본 이동(m): 이동하는 쪽 이웃 미닫이 칸의 맑은 폭 − WIN_FRAME/2.
+
+    - 창짝은 맞닿는 쪽으로 WIN_FRAME/2 겹쳐 있어 이만큼 가면 반대편 창틀 안쪽 면에 닿음(창틀을 파고들지 않음)
+    - 끝까지 연 자리 = 상대 창짝의 닫힌 자리
+    """
+    col = cell.col + toward
+    ops = opening.operation[cell.row]
+    if not 0 <= col < len(ops) or ops[col] != "sliding":
+        raise ValueError(
+            f"창 {opening.ident} {cell.row}행 {cell.col}열 미닫이 이동 계산 실패: "
+            "이웃 미닫이 칸 없음(open_distance 로 이동 m 지정)"
+        )
+    other = next(c for c in window_cells(opening) if c.row == cell.row and c.col == col)
+    return round(other.x1 - other.x0 - WIN_FRAME / 2, 6)
 
 
 def to_contract(motion: Motion | None, part_yaw: float) -> dict:

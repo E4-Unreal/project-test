@@ -227,6 +227,36 @@ def test_open_distance(tmp_path):
     assert abs(math.hypot(off[0], off[1]) - 30.0) < 1e-6
 
 
+@pytest.mark.parametrize("oid", ["N3", "N4"])
+@pytest.mark.parametrize("label", ["Sash_10", "Sash_11"])
+def test_sliding_default_travel_full(dt, oid, label):
+    # 위 칸 맑은 폭 0.925 m − 창틀 절반 0.025 m = 0.90 m(끝까지, 상대 창짝의 닫힌 자리)
+    off = _placement(dt, f"Window_{oid}_{label}").open.offset
+    assert math.hypot(off[0], off[1]) == pytest.approx(90.0, abs=1e-6)
+    assert off[2] == 0.0
+
+
+def test_sliding_without_neighbor_needs_distance(tmp_path):
+    def lone(plan):
+        _opening(plan, "N3")["panels"]["operation"] = [
+            ["fixed", "fixed"],
+            ["sliding", "fixed"],
+        ]
+
+    with pytest.raises(ValueError, match="이웃 미닫이 칸 없음"):
+        build_model(_copy_space(tmp_path, plan_edit=lone))
+
+    def lone_with_distance(plan):
+        lone(plan)
+        _opening(plan, "N3")["open_distance"] = 0.4
+
+    other = tmp_path / "with-distance"
+    other.mkdir()
+    m = build_model(_copy_space(other, plan_edit=lone_with_distance))
+    off = _placement(m, "Window_N3_Sash_10").open.offset
+    assert math.hypot(off[0], off[1]) == pytest.approx(40.0, abs=1e-6)
+
+
 @pytest.mark.parametrize(
     ("oid", "values", "message"),
     [

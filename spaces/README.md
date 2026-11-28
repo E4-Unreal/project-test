@@ -40,7 +40,8 @@ spaces/<id>/
    - 해석 규칙: 개구부 `offset` 은 벽 `from` 에서 개구부 중심까지, 창 `panels.rows` 는 아래→위, `cols` 는 벽 `from`→`to`.
      문 `swing` 은 `double-left|double-right`(벽 진행 방향 왼쪽 법선 쪽으로 열림)만 지원한다. 방 윤곽은 축 정렬 직사각형만 된다.
    - 개구부 동작(선택): `open_angle`(도, 0 초과 180 이하, 없으면 scene `opening_defaults`), `open_to`(창만 `inside|outside`,
-     기본 바깥. 문은 `swing` 이 방향을 정해 `open_to` 를 쓰면 오류), `open_distance`(미닫이 이동 m, 기본 칸 폭 절반).
+     기본 바깥. 문은 `swing` 이 방향을 정해 `open_to` 를 쓰면 오류), `open_distance`(미닫이 이동 m, 기본은 끝까지: 이웃 미닫이 칸의 맑은 폭 − 창틀 절반,
+     창짝이 반대편 창틀 안쪽 면에 닿는 자리. 이웃 미닫이 칸이 없는 미닫이는 꼭 지정).
    - 문·창 BP 클래스(선택): `parent`(Actor 자식 클래스 경로), `component`(계약 구현 컴포넌트 클래스 경로). scene `level_builder` 를 덮는다.
 3. **설정(`scene.yaml`)**
    - 없는 키는 기본값을 쓴다(`levelbuilder/lb_plan/scene.py`): 방 폴더 `<방 id>_<도면 name>`, 외벽 없음, 조명 없음,
