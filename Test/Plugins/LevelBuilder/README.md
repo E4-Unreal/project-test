@@ -191,6 +191,8 @@ UnrealEditor-Cmd <uproject> -run=LevelBuilderTest -mode=bench|record|all -map=/G
   - 대상 찾음: 녹화 로그에 `LEVELBUILDER_DRIVER_NO_TARGET` 이 없어야 한다(bench 와 같음).
   - 닫힘 대 끝 닫힘 화소 차이는 `returned_pixels` 참고값으로만 남긴다. Lumen 밝기가 닫힌 뒤 덜 가라앉아 화면 전체가 고르게 밝아지는
     차이라 품질 설정·스트리밍·GPU 에 따라 PC 마다 갈린다(2026-11-29 문 사례 3건 2.56~2.82 > 2). PC 와 무관한 자세 값으로 판정한다.
+- 공간 파이프라인 `lb.py <id> record` 는 커맨드릿 뒤 이번 실행 결과를 본 checkout `Test/Saved/LevelBuilder/<Asset>/Runs/<시각>_<커밋>/` 에
+  보관한다(Tools 메뉴 출력 `Saved/LevelBuilder/<Asset>/` 와 같은 플러그인 폴더). 메뉴 녹화는 보관·합성을 부르지 않는다.
 - 결과: `<out>/levelbuilder/levelbuilder_bench.json`·`levelbuilder_record.json`, `videos/`, `keep/`, `logs/`. 실행기는 `<out>/levelbuilder/`
   안에만 쓰고 지운다. `<out>` 이 비었거나 드라이브 루트면 거부하고, 명령행 값에 `"`·줄바꿈·끝 `\` 가 있으면 거부한다.
 - 종료 코드: 0 성공, 1 실행 실패(프로세스·CSV·프레임·영상 없음, 시간 초과, 취소), 2 판정 실패.

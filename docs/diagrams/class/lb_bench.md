@@ -101,6 +101,12 @@ classDiagram
     +pairs_from_report(report, videos_dir) list~Pair~
     +compose_all(pairs, videos_dir, force, jobs) dict
   }
+  class Archive {
+    <<module archive>>
+    +select_files(results_dir, report) list
+    +results_root(repo, override) Path
+    +archive_run(results_dir, root, commit, force) dict
+  }
   class Pair {
     +name: str
     +left: Path
@@ -123,4 +129,5 @@ classDiagram
   BenchRunner ..> CsvProfile : 결과 해석
   BenchReport ..> Quality : 화질 지표
   Video ..> Pair : push 왼쪽·pull 오른쪽 합성
+  Archive ..> Video : 합성 영상 이름(pairs_from_report)
 ```

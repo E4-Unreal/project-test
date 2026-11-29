@@ -19,6 +19,8 @@
 - bench-seq·record: 언리얼 테스트 실행기(LevelBuilderTest 커맨드릿)를 부르는 얇은 진입점. 측정·녹화·판정은 플러그인 C++,
   bench 가 만든 시퀀스·계획(results/bench_plan.json)을 쓴다. 결과 results/levelbuilder/levelbuilder_{bench,record}.json
   - record 뒤 여닫이 카메라 영상(push·pull)을 좌우로 붙여 videos/open_<ID>_<사례>.mp4(lb_bench/video.py, 증분)
+  - record 뒤(또는 archive 단독) 이번 실행 결과를 본 checkout Test/Saved/LevelBuilder/<Asset>/Runs/<시각>_<커밋>/ 에 보관
+    (lb_bench/archive.py, build 는 다시 만들 수 있는 작업 폴더)
 - 입력: spaces/<id>/{floorplan,scene,expect}.yaml, 생성물: build/<id>/(parts.blend, fbx/, results/, shots/, logs/)
 - 에디터·블렌더 종료 코드는 판정에 쓰지 않음(언리얼 139 등). 단계 시작 전 결과 JSON 삭제, nonce 대조
 - 언리얼 단계는 에디터 로그의 재질 사용 플래그(bUsedWith…) 경고가 1건이라도 있으면 실패, 그 밖의 Warning·Error 줄 수는 요약
@@ -41,6 +43,7 @@ import uuid
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from lb_bench.archive import ArchiveError, archive_run, head_commit, results_root
 from lb_bench.config import BenchConfig, ConfigError
 from lb_bench.plan import BenchPlan, plan_hash
 from lb_bench.report import BenchReport
@@ -87,7 +90,7 @@ def steps_for(command: str) -> list[str]:
     """하위 명령 → 차례로 실행할 단계 목록(bench 는 따로 처리)"""
     if command == "all":
         return list(STEPS)
-    if command == "bench" or command in TEST_MODES:
+    if command in ("bench", "archive") or command in TEST_MODES:
         return []
     return [command]
 
@@ -467,6 +470,12 @@ def compose_videos(args: argparse.Namespace, build_dir: Path) -> dict:
     }
 
 
+def archive_results(args: argparse.Namespace, build_dir: Path) -> dict:
+    """이번 녹화 결과 → 테스트 결과 보관 폴더(같은 결과면 건너뜀, --force 면 새로)"""
+    root = results_root(REPO, args.results_dir)
+    return archive_run(build_dir / "results", root, head_commit(REPO), force=args.force)
+
+
 REPORT_SOURCES = ("report.py", "quality.py")
 
 
@@ -529,7 +538,8 @@ def build_parser() -> argparse.ArgumentParser:
             "  uv run --script levelbuilder/lb.py dt-space level --rebuild-shared\n"
             "  uv run --script levelbuilder/lb.py dt-space bench --variants sp100,sp50\n"
             "  uv run --script levelbuilder/lb.py dt-space bench --resume\n"
-            "  uv run --script levelbuilder/lb.py dt-space bench-report\n\n"
+            "  uv run --script levelbuilder/lb.py dt-space bench-report\n"
+            "  uv run --script levelbuilder/lb.py dt-space archive --results-dir D:/lb-results\n\n"
             "실행 파일 찾는 순서: 인자 → BLENDER_EXE·UE_EDITOR_EXE → 알려진 설치 경로\n"
             '출력: stdout 에 {"space", "steps": {단계: {ok, s, …}}, "ok"} JSON\n'
             "exit code: 0 전부 통과, 1 단계 실패, 2 사용법 오류"
@@ -539,7 +549,16 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("space", help="공간 id(spaces/<id>)")
     parser.add_argument(
         "command",
-        choices=("setup", *STEPS, "all", "ghost", "bench", "bench-report", *TEST_MODES),
+        choices=(
+            "setup",
+            *STEPS,
+            "all",
+            "ghost",
+            "bench",
+            "bench-report",
+            *TEST_MODES,
+            "archive",
+        ),
     )
     parser.add_argument("--blender", help="blender.exe 경로")
     parser.add_argument("--editor", help="UnrealEditor.exe 경로")
@@ -583,13 +602,17 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--force",
         action="store_true",
-        help="bench-report·record: 결과가 같아도 보고서·합성 영상을 다시 만듦",
+        help="bench-report·record·archive: 결과가 같아도 보고서·합성 영상·보관본을 다시 만듦",
     )
     parser.add_argument(
         "--jobs", "-j", type=int, default=4, help="보고서 화질 계산·영상 합성 스레드 수"
     )
     parser.add_argument(
         "--timeout", type=float, default=1800.0, help="단계별 제한 시간(s)"
+    )
+    parser.add_argument(
+        "--results-dir",
+        help="record·archive: 테스트 결과 보관 루트(기본 LB_TEST_RESULTS_DIR 또는 본 checkout Test/Saved/LevelBuilder)",
     )
     return parser
 
@@ -630,11 +653,14 @@ def main(argv: list[str] | None = None) -> int:
                 )
                 if args.command == "record":
                     report["steps"]["compose"] = compose_videos(args, build_dir)
+                    report["steps"]["archive"] = archive_results(args, build_dir)
+            elif args.command == "archive":
+                report["steps"]["archive"] = archive_results(args, build_dir)
             for step in steps_for(args.command):
                 report["steps"][step] = run_step(step, args, space_dir, build_dir)
                 if not report["steps"][step]["ok"]:
                     break
-    except (StepError, ConfigError, RunnerError) as e:
+    except (StepError, ConfigError, RunnerError, ArchiveError) as e:
         report["error"] = str(e)
     report["ok"] = "error" not in report and all(
         s["ok"] for s in report["steps"].values()

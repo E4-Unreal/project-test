@@ -31,6 +31,7 @@
 | `lb_plan/opening_camera.py` | 개구부 여닫이 촬영 카메라(앞뒤 두 면, 열린 부품까지 담는 거리, 공간 부족 시 시야각 확대, 건물 밖 여유) |
 | `lb_bench/opening.py` | 여닫이 시퀀스 계획(10 s 타임라인 한 주기, OpenAmount 키, 마커, 대표 프레임, 판정 기준) |
 | `lb_bench/video.py` | 여닫이 카메라 영상 좌우 합성(왼쪽 push·오른쪽 pull, imageio-ffmpeg, 증분) |
+| `lb_bench/archive.py` | 녹화 실행 결과 보관(결과 JSON 에 적힌 영상·대표 프레임·판정만, 본 checkout `Test/Saved/LevelBuilder`) |
 | `lb.py` | 단계 실행(창 없이), 결과 JSON 판정, bench·bench-report 진입 |
 
 `lb_plan` 은 PyYAML 만 쓰는 순수 패키지라 블렌더(3.13)·언리얼(3.11)·pytest 가 같은 코드를 읽는다.
@@ -45,6 +46,7 @@ uv run --script levelbuilder/lb.py <id> ghost [--ghost-variants current,fxaa]   
 uv run --script levelbuilder/lb.py <id> bench [--variants sp100,sp50] [--resolutions 1280x720] [--resume]  # 방별 성능·화질(all 에 없음)
 uv run --script levelbuilder/lb.py <id> bench-report [--force]               # 측정 없이 보고서만(결과 같으면 건너뜀)
 uv run --script levelbuilder/lb.py <id> {bench-seq|record}   # 언리얼 테스트 실행기(구간 FPS / MRQ 영상·판정), bench 가 준비한 시퀀스로
+uv run --script levelbuilder/lb.py <id> archive [--results-dir 폴더] [--force]   # 녹화 결과 보관(record 끝에도 자동)
 uv run --script levelbuilder/lb.py <id> {parts|level|check|capture} \
   [--blender EXE] [--editor EXE] [--project .uproject] [--scalability 0,1,2,3,4] [--rebuild-shared] [--timeout s]
 uvx --with pytest-xdist --with pyyaml==6.0.3 --with psutil --with numpy --with pillow --with matplotlib --with imageio-ffmpeg   pytest -n auto --dist loadfile -q levelbuilder/tests   # 공간마다 expect.yaml 로 매개변수화
@@ -65,10 +67,16 @@ uvx --with pytest-xdist --with pyyaml==6.0.3 --with psutil --with numpy --with p
 
 | 위치 | 내용 | git |
 |---|---|---|
-| `build/<id>/` | `parts.blend`, `fbx/`, `results/*.json`, `shots/*.png`, `logs/` | 무시 |
+| `build/<id>/` | 다시 만들 수 있는 작업 폴더: `parts.blend`, `fbx/`, `results/*.json`, `shots/*.png`, `logs/`, 녹화 프레임·영상(실행마다 덮어씀) | 무시 |
+| 본 checkout `Test/Saved/LevelBuilder/<AssetName>/Runs/<YYYYMMDD-HHMMSS>_<커밋 7자>/` | 테스트 결과 보관: 합성·회전 영상(`videos/`), 카메라별 영상(`videos/cameras/`), 대표 프레임(`keep/`), 판정·측정 JSON, 벤치 보고서, `manifest.json`(커밋·파일 해시·판정 요약) | 무시(`Saved/`) |
 | `/Game/Spaces/<AssetName>/` | `Meshes/SM_<AssetName>_…`, `LevelInstances/LI_<AssetName>_{Building,Space}`, `Blueprints/{BPP_<AssetName>_Building,BP_<AssetName>_<Door\|Window>_<W>x<H>_<해시>}`, `Maps/L_<AssetName>` | 일반 git |
 | `/Game/Spaces/Shared/Materials/` | `M_Space_Master`, `MI_Space_<재질 칸>`, `M_Space_Glass` | 일반 git |
 
+- 테스트 결과 보관(`archive`, `record` 끝에 자동): 언리얼이 만든 결과라 엔진 관례대로 프로젝트 `Saved/` 아래에 둔다(엔진 자동화
+  `Saved/Automation`, MRQ 기본 `Saved/MovieRenders`, 이 플러그인 Tools 메뉴 `Saved/LevelBuilder/<Asset>/`). `build/` 와 `Saved/` 는
+  패키징이 지우지 않지만 worktree 마다 따로라 worktree 를 지우면 사라지므로, worktree 에서 돌려도 본 checkout 의 `Test/Saved` 에 쓴다
+  (`LB_TEST_RESULTS_DIR`·`--results-dir` 로 바꿈). 녹화 결과 JSON 에 적힌 파일만 고르므로 옛 실행의 다른 이름 영상은 빠지고,
+  같은 녹화 결과(JSON 해시)는 다시 복사하지 않는다. `Saved/` 를 통째로 지우면 함께 지워지니 오래 남길 실행은 따로 옮긴다.
 - `level` 단계는 `/Game/Spaces/<AssetName>` 를 통째로 다시 만든다. 공용 재질은 에셋 단위로 없을 때만 만들고,
   `--rebuild-shared` 를 줄 때만 지우고 다시 만든다. 예외로, 이미 있는 재질에 필요한 사용 플래그가 디스크에 없으면 플래그만
   켜고 저장한다(결과 `shared_materials.upgraded`): 마스터는 Nanite(`bUsedWithNanite`)·인스턴스 메시
@@ -241,7 +249,8 @@ uvx --with pytest-xdist --with pyyaml==6.0.3 --with psutil --with numpy --with p
     건물 밖 카메라는 벽 바깥면(중심선 ± 두께/2)·건물 외곽에서 여유 반경 0.12 m 이상이어야 한다. dt-space 는 7개 개구부의
     두 면 모두 90° 로 전체가 보인다.
   - 측정·녹화는 언리얼 테스트 실행기(`LevelBuilderTest` 커맨드릿, `lb.py <id> bench-seq|record`)가 한다. 계획은
-    `results/bench_plan.json` 의 `openings`. 결과는 `results/levelbuilder/`(JSON, `videos/`, `keep/` 대표 프레임).
+    `results/bench_plan.json` 의 `openings`. 결과는 `results/levelbuilder/`(JSON, `videos/`, `keep/` 대표 프레임)이고, 실행마다
+    본 checkout `Test/Saved/LevelBuilder/<Asset>/Runs/` 에 보관한다(위 생성물 절).
   - 첫 실행(2026-11-29, dt-space, 1080p sp50·블러 끔, `-mode=all`): bench 9개 모두 CSV·구간 FPS(여닫이 구간 39~58 FPS,
     구동 액터 대상 없음 0). record 9개 모두 영상(여닫이 17 s·510장, 회전 31 s·930장), 색 점 0, 14개 면 모두 전체 보임.
     판정 실패 2건(종료 코드 2):
