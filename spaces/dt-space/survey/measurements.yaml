@@ -1,0 +1,58 @@
+# dt-space 실측·진술 기록(Claude 가 옮겨 적음). 받은 값을 고치지 않는다. 도면(floorplan.yaml)은 이 기록에서 만든다.
+# 2026-11-27 기록 시점에 이 PC 의 세션 기록에서 사용자가 수치를 처음 준 메시지를 찾지 못했다.
+# 그래서 아래 값은 사용자가 올린 도면 YAML(S1)의 주석에 "실측"으로 적힌 표기를 옮긴 것이고, 원문은 출처 미확인이다
+# (original_confirmed: false). 원문을 다시 받으면 그 값과 출처로 바꾼다.
+schema_version: 1
+space: dt-space
+recorded_by: Claude
+recorded_at: 2026-11-27
+
+sources:
+  S1:
+    kind: upload
+    what: 사용자가 올린 도면 설정 파일 dt-space.yaml(주석에 실측·가정 표기)
+    date: 2026-11-26
+    session: 92124484-687b-4805-a187-7894efd0d310
+    turn: 2
+    quote: "이건 저 도면 그릴 때 사용한 설정 파일이야"
+  S2:
+    kind: message
+    what: 실물 동영상 3개와 문·창 구조 진술
+    date: 2026-11-26
+    session: a6a62c02-3266-45f4-a138-535513558bd5
+    turn: 2
+    quote: "문의 경우도 그냥 벽하나에 그림만 그려놓은 거지 실제로 이게 열리고 닫히려면 문이 분리되어 있어야지. 양쪽문인데."
+  S3:
+    kind: message
+    what: 문 열림 방향 지적(수치 없음)
+    date: 2026-11-27
+    session: a2c9d860
+    turn: 2
+    quote: "그런데 문이 열리는 방향이 도면이랑 다른데?"
+
+# basis: inner = 안목(마감면 사이), center = 중심선, size = 부재 외형
+measurements:
+  - {id: ceiling_height, what: 천장고, value: 280, unit: cm, basis: inner, source: S1, original: "천장고 280 실측", original_confirmed: false}
+  - {id: partition_thickness, what: 칸막이 벽체 두께, value: 8, unit: cm, basis: size, source: S1, original: "칸막이 0.08(실측)", original_confirmed: false}
+  - {id: partition_floor_groove, what: 칸막이 바닥 쪽 홈 폭, value: 5, unit: cm, basis: size, source: S1, original: "칸막이: 벽체 8cm, 바닥 쪽은 5cm(홈)", original_confirmed: false}
+  - {id: partition_floor_gap_y, what: 칸막이 바닥 틈 범위(원점 남서 외벽 중심선 교점, 북쪽 +), value: [6.99, 7.04], unit: m, basis: center, source: S1, original: "중심선은 바닥 틈(y 6.99~7.04)의 중심", original_confirmed: false}
+  - {id: D1_start_x, what: D1 시작 위치(C1 동쪽 면), value: 0.65, unit: m, basis: center, source: S1, original: "D1: 칸막이, C1 동쪽 면(x 0.65)부터. 위치는 실측", original_confirmed: false}
+  # 실 안목은 S1 의 방 윤곽(outline)에서 읽은 값. 손 스케치 원문 cm 는 출처 미확인
+  - {id: R01_inner_w, what: 모니터링룸 안목 가로(동서), value: 9.45, unit: m, basis: inner, source: S1, original: "R01 outline x 0.1~9.55", original_confirmed: false}
+  - {id: R01_inner_d, what: 모니터링룸 안목 세로(남북), value: 2.93, unit: m, basis: inner, source: S1, original: "R01 outline y 7.04~9.97", original_confirmed: false}
+  - {id: R02_inner_w, what: 실증실험실 안목 가로(동서), value: 9.45, unit: m, basis: inner, source: S1, original: "R02 outline x 0.1~9.55", original_confirmed: false}
+  - {id: R02_inner_d, what: 실증실험실 안목 세로(남북), value: 6.89, unit: m, basis: inner, source: S1, original: "R02 outline y 0.1~6.99", original_confirmed: false}
+
+statements:
+  - {id: doors_double, what: 문은 양쪽문(쌍여닫이), source: S2, original_confirmed: true}
+  - {id: doors_steel, what: 문 재질 철제, source: S1, original: "문은 모두 철제 쌍여닫이(재질은 사용자 진술)", original_confirmed: false}
+  - {id: windows_operation, what: 창 칸별 개폐 방식(N1 아래 푸시풀·위 고정, N2 아래 두 칸 푸시풀·위 북쪽 북쪽 경첩 옆열림·위 남쪽 고정, N3·N4 아래 고정·위 쌍미닫이, N5 고정 7칸), source: S1, original: "칸별 개폐 방식은 사진·사용자 진술(실측으로 본다)", original_confirmed: false}
+
+# 찾지 못한 값: 손 스케치 원문 cm, 기둥 C1~C4 치수(도면에는 있으나 실측 표기 없음), 창 사진(2026-10)
+unconfirmed: [hand_sketch_cm, columns_C1_C4, window_photos_2026_10]
+
+# 받은 매체. 동영상은 사진이 아니라서 photos/ 에 복사하지 않았다(개인정보 확인 전, 용량 16 MB)
+media:
+  - {kind: video, file: "~/.claude/uploads/a6a62c02-3266-45f4-a138-535513558bd5/7d7cd1f8-KakaoTalk_20261126_145555159.mp4", source: S2, copied: false}
+  - {kind: video, file: "~/.claude/uploads/a6a62c02-3266-45f4-a138-535513558bd5/306fce42-KakaoTalk_20261126_145548394.mp4", source: S2, copied: false}
+  - {kind: video, file: "~/.claude/uploads/a6a62c02-3266-45f4-a138-535513558bd5/691bc28f-KakaoTalk_20261126_145550299.mp4", source: S2, copied: false}

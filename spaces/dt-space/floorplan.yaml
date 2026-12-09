@@ -1,0 +1,77 @@
+# 디지털 트윈 공간 도면 원본. 손 스케치 실측(cm, 안목)을 옮겼다.
+# 좌표는 m, 벽은 중심선, 원점은 남서쪽 외벽 중심선 교점. 해석 규칙(offset 은 벽 from 에서 개구부 중심까지,
+# 벽 끝 연장, 칸 순서)은 Test/SourceArt/DTSpace/dtspace_yaml.py 머리말.
+# 벽: 서·남(ㄴ자)만 실제 건물 벽, 나머지는 칸막이 0.08(실측).
+# 실측 전 가정값은 요소마다 assumed 에 적는다. 창은 개폐 방식만 들었고 크기·위치·재질은 가정.
+schema_version: 1
+building:
+  id: dt-space
+  name: 디지털 트윈 공간
+defaults:
+  wall_thickness: 0.08  # 칸막이
+levels:
+  - id: L1
+    name: 1층
+    elevation: 0.0
+    height: 2.8  # 천장고 280 실측. 층고는 모름
+    assumed: [height]  # 층고는 천장고와 같다고 가정. 방 천장고는 ceiling_height(실측)
+    walls:
+      - {id: W1, from: [0, 0], to: [9.59, 0], thickness: 0.2, assumed: [thickness]}  # 건물 벽
+      - {id: W2, from: [9.59, 0], to: [9.59, 10.01]}
+      - {id: W3, from: [9.59, 10.01], to: [0, 10.01]}
+      - {id: W4, from: [0, 10.01], to: [0, 0], thickness: 0.2, assumed: [thickness]}  # 건물 벽
+      # 칸막이: 벽체 8cm, 바닥 쪽은 5cm(홈). 중심선은 바닥 틈(y 6.99~7.04)의 중심
+      - {id: W5, from: [0, 7.015], to: [9.59, 7.015]}
+    columns:
+      # at 은 남서 모서리, size 는 가로(x)×세로(y). C1·C3 은 칸막이 벽체 아래 면(y 6.975)에 붙인다
+      - {id: C1, at: [0.1, 6.315], size: [0.55, 0.66]}
+      - {id: C2, at: [0.1, 0.1], size: [0.895, 2.005]}
+      - {id: C3, at: [9.235, 6.35], size: [0.315, 0.625]}
+      - {id: C4, at: [9.23, 0.1], size: [0.32, 0.55]}
+    openings:
+      # 문은 모두 철제 쌍여닫이(재질은 사용자 진술), 폭·높이·여는 쪽은 가정
+      # D1: 칸막이, C1 동쪽 면(x 0.65)부터. 위치는 실측
+      - {id: D1, type: door, wall: W5, offset: 1.45, width: 1.6, height: 2.1, swing: double-left, material: S,
+         anchor: start, assumed: [width, height, swing]}
+      # W3 은 동→서. D3·D2 는 D1 과 같게 옆벽 안쪽 면에서 0.55(서·동 대칭)로 둔 가정 위치. 서쪽 랙은 그리지 않음
+      - {id: D2, type: door, wall: W3, offset: 1.39, width: 1.6, height: 2.1, swing: double-left, material: S,
+         assumed: [offset, width, height, swing]}
+      - {id: D3, type: door, wall: W3, offset: 8.14, width: 1.6, height: 2.1, swing: double-left, material: S,
+         assumed: [offset, width, height, swing]}
+      # 창: 위치·크기·창대·칸 크기는 사진(2026-10) 추정 가정값, 칸별 개폐 방식은 사진·사용자 진술(실측으로 본다)
+      # 복합창: rows 는 아래→위 칸 높이, cols 는 벽 from→to 칸 폭, operation 은 아래 행부터. W4 는 북→남이라 offset·cols 는 북쪽부터
+      # N1: 모니터링룸 서쪽 창(y 7.38~8.28). 아래 푸시풀, 위 고정
+      - {id: N1, type: window, wall: W4, offset: 2.18, width: 0.9, height: 1.63, sill: 1.13,
+         panels: {rows: [0.43, 1.2], operation: [[top-hung], [fixed]]},
+         material: A, assumed: [offset, width, height, sill, material, panels]}
+      # N2: 실증실험실 서쪽 2×2 창(y 4.1~6.0, C1 남쪽 면에서 0.3). 아래 두 칸 푸시풀,
+      # 위 북쪽 칸은 북쪽 경첩 옆열림(손잡이가 남쪽 가장자리), 위 남쪽 칸은 고정
+      - {id: N2, type: window, wall: W4, offset: 4.96, width: 1.9, height: 1.18, sill: 1.06,
+         panels: {rows: [0.55, 0.63], cols: [0.95, 0.95],
+                  operation: [[top-hung, top-hung], [side-hung-start, fixed]]},
+         material: A, assumed: [offset, width, height, sill, material, panels]}
+      # N3·N4: 실증실험실 남쪽 창 둘. 2×2 로 아래 두 칸 고정, 위 두 칸 미닫이(쌍미닫이).
+      # 실 안목 중앙(x 4.825) 기준 좌우 대칭, 창 사이 2.03(사진 추정). N3 x 1.86~3.81, N4 x 5.84~7.79
+      - {id: N3, type: window, wall: W1, offset: 2.835, width: 1.95, height: 1.6, sill: 1.05,
+         panels: {rows: [0.65, 0.95], cols: [0.975, 0.975], operation: [[fixed, fixed], [sliding, sliding]]},
+         material: A, assumed: [offset, width, height, sill, material, panels]}
+      - {id: N4, type: window, wall: W1, offset: 6.815, width: 1.95, height: 1.6, sill: 1.05,
+         panels: {rows: [0.65, 0.95], cols: [0.975, 0.975], operation: [[fixed, fixed], [sliding, sliding]]},
+         material: A, assumed: [offset, width, height, sill, material, panels]}
+      # N5: 칸막이 W5 실내 고정 유리 7칸(D1 폭을 잣대로 추정, x 2.455~9.065)
+      - {id: N5, type: window, wall: W5, offset: 5.76, width: 6.61, height: 0.95, sill: 1.0,
+         panels: {cols: [0.944, 0.944, 0.944, 0.944, 0.944, 0.944, 0.946],
+                  operation: [[fixed, fixed, fixed, fixed, fixed, fixed, fixed]]},
+         material: A, assumed: [offset, width, height, sill, material, panels]}
+    slabs:
+      - id: S1
+        outline: [[-0.1, -0.1], [9.63, -0.1], [9.63, 10.05], [-0.1, 10.05]]
+    spaces:
+      - id: R01
+        name: 모니터링룸
+        ceiling_height: 2.8  # 실측
+        outline: [[0.1, 7.04], [9.55, 7.04], [9.55, 9.97], [0.1, 9.97]]
+      - id: R02
+        name: 실증실험실
+        ceiling_height: 2.8  # 실측
+        outline: [[0.1, 0.1], [9.55, 0.1], [9.55, 6.99], [0.1, 6.99]]

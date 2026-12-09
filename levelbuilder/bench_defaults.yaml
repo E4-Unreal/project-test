@@ -1,0 +1,23 @@
+# 벤치(성능·화질 테스트) 공용 기본값. 공간마다 다른 값은 spaces/<id>/scene.yaml 의 bench: 에 덮어쓸 것만 둔다.
+# 규칙·검증은 levelbuilder/lb_bench/config.py.
+resolutions: [1920x1080, 1280x720]
+# 같은 판을 두 번 적으면 흔들림(노이즈 바닥) 측정용으로 한 번 더 돈다(결과 키 sp100#2)
+variants: [sp100, sp100, sp90, sp80, sp70, sp60, sp50, sp40, sp30]
+reference: sp100          # 화질 비교 기준 판(첫 실행)
+tolerance_pct: 1.0        # 가성비 판정: 화질 저하율이 노이즈 바닥 + 이 값(%p) 이하
+eye_z: 1.6                # 지정 카메라·촬영 시점 없는 방의 눈높이(m)
+fps: 30                   # 시퀀스 표시 프레임률(재생은 실시간)
+sequence_start_delay_s: 5.0
+# 회전 시퀀스(방 가운데 눈높이 eye_z, 긴 축 방향에서 시작): 예열 → 수평 한 바퀴 → 위로 기울임 → 위 한 바퀴
+# → 아래로 기울임(2배 시간·2배 각) → 아래 한 바퀴 → 멈춤. 기본 87 s(시간 s, 각 도)
+segments:
+  warmup_s: 10.0          # 셰이더·Lumen 수렴, 통계에서 뺌
+  turn_s: 24.0            # 한 바퀴(360°, 15°/s)
+  tilt_s: 1.0             # 수평 → 위
+  tilt_pitch: 30.0        # 위·아래 바퀴 pitch(가정값: 사용자가 정하지 않음)
+  settle_s: 2.0
+static_lookup_pitch: 60.0 # 고정 카메라 올려다보기 pitch(도)
+static_times:             # 고정 카메라 테스트(s)
+  warmup_s: 10.0
+  soak_s: 5.0
+  cooldown_s: 1.0
